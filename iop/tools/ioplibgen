@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""ioplibgen -- build IOP export stubs and .ilb import libraries.
+
+Reimplementation of the SDK's ioplibgen, from the observable formats.
+
+Input: a library table (.tbl):
+    Libname <name> <entry_symbol>
+    Version <maj.min>
+    Entry -              (unused table slot)
+    Entry <function>     (exported function, slot = its line index)
+
+Outputs:
+  -e <file.s>   export stub in assembly.  For a library this is the
+                runtime export table: an `libhead' (0x41c00000 list-end
+                sentinel, version, flags, name[8]) followed by one word
+                per slot -- the function address, or _retonly (a stub
+                returning via j $31) for empty slots -- and a zero
+                terminator.  The kernel's introld walks this table.
+  -d <file.ilb> SCE import-library format: comment lines
+                (#IOP-ILB# ...), then per exported slot a line
+                `E <index-in-hex> <function>'.  The index is the
+                function's word index in the export table.
+"""
+
+import sys
+
+def die(msg):
+    print("ioplibgen: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+def parse_tbl(path):
+    with open(path) as f:
+        lines = [l.strip() for l in f if l.strip()]
+    libname = entry_sym = version = None
+    entries = []
+    for l in lines:
+        w = l.split()
+        if w[0] == "Libname":
+            libname, entry_sym = w[1], w[2]
+        elif w[0] == "Version":
+            version = w[1]
+        elif w[0] == "Entry":
+            entries.append(w[1])
+        else:
+            die("unknown table line: " + l)
+    if not libname or not version:
+        die("missing Libname/Version")
+    major, minor = version.split(".")
+    ver = (int(major) << 8) | int(minor)
+    return libname, entry_sym, ver, entries
+
+def gen_stub(libname, entry_sym, ver, entries, out):
+    name = libname.encode()[:8]
+    name_pad = name + b"\0" * (8 - len(name))
+    o = out.write
+    o("\t.text\n")
+    o("\t.set noreorder\n")
+    o("\t.globl\t%s\n" % entry_sym)
+    o("%s:\n" % entry_sym)
+    o("\t.word\t0x41c00000\t\t/* end-of-library-list sentinel */\n")
+    o("\t.word\t0\t\t\t/* client list head */\n")
+    o("\t.short\t0x%04x\t\t/* version */\n" % ver)
+    o("\t.short\t0x0000\t\t/* flags */\n")
+    o("\t.ascii\t\"%s\"\n" % name_pad.decode("latin1"))
+    o("\t.align\t2\n")
+    o("\n")
+    for i, fn in enumerate(entries):
+        if fn == "-":
+            o("\t.word\t\t_retonly\t\t/* %2d: - */\n" % i)
+        else:
+            o("\t.extern\t\t%s\n" % fn)
+            o("\t.word\t\t%s\t\t/* %2d: %s */\n" % (fn, i, fn))
+    o("\n\t.word\t0\t/* end of table */\n")
+    o("\n_retonly:\n")
+    o("\tj\t$31\n")
+    o("\tnop\n")
+
+def gen_ilb(libname, ver, entries, out):
+    o = out.write
+    o("#IOP-ILB# [PsII%s 3000]\n" % libname)
+    o("L %s\n" % libname)
+    o("V 0x%04x\n" % ver)
+    o("F 0x0000\n")
+    for i, fn in enumerate(entries):
+        if fn != "-":
+            o("E %03x %s\n" % (i, fn))
+
+def main():
+    args = sys.argv[1:]
+    if len(args) != 3 or args[1] not in ("-e", "-d"):
+        die("usage: ioplibgen <table.tbl> -e <stub.s> | -d <lib.ilb>")
+    tbl, mode, path = args
+    libname, entry_sym, ver, entries = parse_tbl(tbl)
+    if mode == "-e":
+        with open(path, "w") as f:
+            gen_stub(libname, entry_sym, ver, entries, f)
+    else:
+        with open(path, "w") as f:
+            gen_ilb(libname, ver, entries, f)
+
+if __name__ == "__main__":
+    main()

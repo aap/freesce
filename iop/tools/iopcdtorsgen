@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""iopcdtorsgen -- IOP module constructor registration.
+
+Placeholder reimplementation.  The SDK's tool rewrites the relocatable
+module to register C++ ctor/dtor tables.  IOP modules in practice are
+C, so this version passes through unchanged.  C++ support would add:
+scan the input for _GLOBAL_$I/_GLOBAL_$D symbols and emit the
+registration stub into the module.
+
+Usage: iopcdtorsgen [-o out] input.rel
+"""
+import sys
+
+def main():
+    args = sys.argv[1:]
+    out = None
+    if "-o" in args:
+        i = args.index("-o")
+        out = args[i + 1]
+        args = args[:i] + args[i + 2:]
+    inp = args[-1] if args else None
+    if inp is None:
+        print(__doc__, file=sys.stderr)
+        sys.exit(1)
+    # no-op: nothing to register for C modules
+    if out and out != inp:
+        import shutil
+        shutil.copyfile(inp, out)
+
+main()

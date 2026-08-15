@@ -1,0 +1,665 @@
+block GIF
+reg GIF_CTRL 32 struct
+	RST      0      "reset"
+	PSE      3      "temporary stop"
+reg GIF_MODE 32 struct
+	M3R      0      "PATH3 mask"
+	IMT      2      "intermittent transfer"
+reg GIF_STAT 32 struct
+	M3R      0      "PATH3 masked"
+	M3P      1      "PATH3 masked by GIFtag"
+	IMT      2      "intermittent transfer"
+	PSE      3      "paused"
+	IP3      5      "PATH3 interrupted"
+	P3Q      6      "PATH3 request queued"
+	P2Q      7      "PATH2 request queued"
+	P1Q      8      "PATH1 request queued"
+	OPH      9      "output path active"
+	APATH    10:2   "path currently transferring"
+	DIR      12     "transfer direction"
+	FQC      24:5   "quadwords in the FIFO"
+
+at GIF_CTRL     0x10003000 32  GIF_CTRL
+at GIF_MODE     0x10003010 32  GIF_MODE
+at GIF_STAT     0x10003020 32  GIF_STAT
+at GIF_TAG0          0x10003040 32  GIF_TAG0
+at GIF_TAG1          0x10003050 32  GIF_TAG1
+at GIF_TAG2          0x10003060 32  GIF_TAG2
+at GIF_TAG3          0x10003070 32  GIF_TAG3
+at GIF_CNT            0x10003080 32  GIF_CNT
+at GIF_P3CNT        0x10003090 32  GIF_P3CNT
+at GIF_P3TAG        0x100030a0 32  GIF_P3TAG
+
+note
+| The GIFtag being processed right now, split across four registers, plus
+| the counters that say how far into it the GIF has got.  Read-only.
+reg GIF_TAG0 32 struct
+	NLOOP     0:15  "loop count"
+	EOP       15     "end of packet"
+	tag       16:16  "low half of the tag's upper word"
+reg GIF_TAG1 32 struct
+	tag       0:14   "high half of the tag's upper word"
+	PRE       14     "apply PRIM"
+	PRIM      15:11  "primitive to set"
+	FLG       26:2   "PACKED / REGLIST / IMAGE"
+	NREG      28:4   "number of register descriptors"
+reg GIF_TAG2 32 struct
+	tag       0:32   "register descriptor list, low half"
+reg GIF_TAG3 32 struct
+	tag       0:32   "register descriptor list, high half"
+
+reg GIF_CNT 32 struct
+	LOOPCNT   0:15   "loops done in the current tag"
+	REGCNT    16:4   "register descriptors left this loop"
+	VUADDR    20:10  "VU memory address for PATH1"
+reg GIF_P3CNT 32 struct
+	P3CNT     0:15   "quadwords PATH3 has left"
+reg GIF_P3TAG 32 struct
+	LOOPCNT   0:15   "PATH3 loop count"
+	EOP       15     "PATH3 end of packet"
+
+block VIF0 / VIF1
+note
+| VIFn_STAT.  VIF0 has neither VGW nor DBF: it does not feed the GIF and
+| has no double buffer.  FDR and the reverse-direction FIFO are VIF1 only.
+reg VIF0_STAT 32 struct
+	VPS      0:2    "pipeline status"
+	VEW      2      "waiting for VU"
+	MRK      6      "MARK detected"
+	VSS      8      "stopped by STOP"
+	VFS      9      "stopped by FBRST"
+	VIS      10     "stopped by interrupt"
+	INT      11     "interrupt pending"
+	ER0      12     "DMAtag mismatch error"
+	ER1      13     "VIFcode error"
+	FQC      24:4   "quadwords in the FIFO"
+reg VIF1_STAT 32 struct
+	VPS      0:2    
+	VEW      2      
+	VGW      3      
+	MRK      6      
+	DBF      7      
+	VSS      8      
+	VFS      9      
+	VIS      10     
+	INT      11     
+	ER0      12     
+	ER1      13     
+	FDR      23     "FIFO direction: GS -> host"
+	FQC      24:5   
+note
+| VIFn_FBRST
+reg VIF0_FBRST 32 struct
+	RST      0      "reset"
+	FBK      1      "force break"
+	STP      2      "stop"
+	STC      3      "stall cancel"
+reg VIF1_FBRST 32 struct
+	RST      0      
+	FBK      1      
+	STP      2      
+	STC      3      
+note
+| VIFn_ERR -- set a bit to mask the corresponding error.
+reg VIF0_ERR 32 struct
+	MII      0      "mask interrupt"
+	ME0      1      "mask DMAtag mismatch"
+	ME1      2      "mask VIFcode error"
+reg VIF1_ERR 32 struct
+	MII      0      
+	ME0      1      
+	ME1      2      
+
+at VIF0_STAT    0x10003800 32  VIF0_STAT
+at VIF0_FBRST   0x10003810 32  VIF0_FBRST
+at VIF0_ERR     0x10003820 32  VIF0_ERR
+at VIF0_MARK        0x10003830 32  VIF_MARK
+at VIF0_CYCLE      0x10003840 32  VIF_CYCLE
+at VIF0_MODE        0x10003850 32  VIF_MODE
+at VIF0_NUM          0x10003860 32  VIF0_NUM
+at VIF0_MASK        0x10003870 32  VIF_MASK
+at VIF0_CODE        0x10003880 32  VIF_CODE
+at VIF0_ITOPS      0x10003890 32  VIF_ITOPS
+at VIF0_ITOP        0x100038d0 32  VIF_ITOP
+at VIF0_R0            0x10003900 32  VIF_R0
+at VIF0_R1            0x10003910 32  VIF_R1
+at VIF0_R2            0x10003920 32  VIF_R2
+at VIF0_R3            0x10003930 32  VIF_R3
+at VIF0_C0            0x10003940 32  VIF_C0
+at VIF0_C1            0x10003950 32  VIF_C1
+at VIF0_C2            0x10003960 32  VIF_C2
+at VIF0_C3            0x10003970 32  VIF_C3
+at VIF1_STAT    0x10003c00 32  VIF1_STAT
+at VIF1_FBRST   0x10003c10 32  VIF1_FBRST
+at VIF1_ERR     0x10003c20 32  VIF1_ERR
+at VIF1_MARK        0x10003c30 32  VIF_MARK
+at VIF1_CYCLE      0x10003c40 32  VIF_CYCLE
+at VIF1_MODE        0x10003c50 32  VIF_MODE
+at VIF1_NUM          0x10003c60 32  VIF1_NUM
+at VIF1_MASK        0x10003c70 32  VIF_MASK
+at VIF1_CODE        0x10003c80 32  VIF_CODE
+at VIF1_ITOPS      0x10003c90 32  VIF_ITOPS
+at VIF1_BASE        0x10003ca0 32  VIF1_BASE
+at VIF1_OFST        0x10003cb0 32  VIF1_OFST
+at VIF1_TOPS        0x10003cc0 32  VIF1_TOPS
+at VIF1_ITOP        0x10003cd0 32  VIF_ITOP
+at VIF1_TOP          0x10003ce0 32  VIF1_TOP
+at VIF1_R0            0x10003d00 32  VIF_R0
+at VIF1_R1            0x10003d10 32  VIF_R1
+at VIF1_R2            0x10003d20 32  VIF_R2
+at VIF1_R3            0x10003d30 32  VIF_R3
+at VIF1_C0            0x10003d40 32  VIF_C0
+at VIF1_C1            0x10003d50 32  VIF_C1
+at VIF1_C2            0x10003d60 32  VIF_C2
+at VIF1_C3            0x10003d70 32  VIF_C3
+note
+| The FIFO ports.  128 bits wide: a write is one sq, and for VIF1_FIFO in
+| reverse (FDR set) a read is one lq.
+at VIF0_FIFO    0x10004000 128 -
+at VIF1_FIFO    0x10005000 128 -
+at GIF_FIFO     0x10006000 128 -           "VIFn_STAT.  FDR and the reverse-direction FIFO are VIF1 only."
+
+note
+| The rest of the VIF state.  Most of these have the same layout on both
+| units, so they are one type with two addresses; the double-buffer
+| registers exist only on VIF1, and NUM differs between the two.
+reg VIF_CODE 32 struct
+	immediate 0:16   "IMMEDIATE field of the VIFcode"
+	num       16:8   "NUM field"
+	CMD       24:8   "the command itself"
+reg VIF_CYCLE 32 struct
+	CL        0:8    "cycle length"
+	WL        8:8    "write length"
+reg VIF_MODE 32 struct
+	MOD       0:2    "how UNPACK combines with the row register"
+reg VIF_MASK 32 struct
+	m0        0:2    "two bits per field, sixteen fields"
+	m1        2:2
+	m2        4:2
+	m3        6:2
+	m4        8:2
+	m5        10:2
+	m6        12:2
+	m7        14:2
+	m8        16:2
+	m9        18:2
+	m10       20:2
+	m11       22:2
+	m12       24:2
+	m13       26:2
+	m14       28:2
+	m15       30:2
+reg VIF_MARK 32 struct
+	MARK      0:16   "value set by the MARK VIFcode"
+reg VIF_ITOPS 32 struct
+	ITOPS     0:10    "pending ITOP"
+reg VIF_ITOP 32 struct
+	ITOP      0:10    "current ITOP"
+reg VIF_R0 32 struct
+	R0        0:32   "row register, used by UNPACK"
+reg VIF_R1 32 struct
+	R1        0:32
+reg VIF_R2 32 struct
+	R2        0:32
+reg VIF_R3 32 struct
+	R3        0:32
+reg VIF_C0 32 struct
+	C0        0:32   "column register, used by UNPACK"
+reg VIF_C1 32 struct
+	C1        0:32
+reg VIF_C2 32 struct
+	C2        0:32
+reg VIF_C3 32 struct
+	C3        0:32
+
+reg VIF0_NUM 32 struct
+	num       0:8    "UNPACK data left to write"
+reg VIF1_NUM 32 struct
+	num       0:8    "UNPACK data left to write"
+
+note
+| VIF1 only: the double-buffer registers.  TOPS is the pending base for the
+| next buffer, TOP the one in use.
+reg VIF1_BASE 32 struct
+	BASE      0:10   "double buffer base address"
+reg VIF1_OFST 32 struct
+	OFFSET    0:10   "double buffer offset"
+reg VIF1_TOPS 32 struct
+	TOPS      0:10   "pending TOP"
+reg VIF1_TOP 32 struct
+	TOP       0:10   "current TOP"
+
+block DMAC -- channels
+note
+| Dn_CHCR
+|  31            24              16               8               0
+| +---------------------------------------------------------------+
+| |             TAG               |       |S|T|T|ASP|MOD| |DIR|
+| |                               |       |T|I|T|   |   | |
+| |                               |       |R|E|E|   |   | |
+| +---------------------------------------------------------------+
+reg D_CHCR 32 struct
+	DIR      0      "direction: 1 = from memory"
+	MOD      2:2    "normal / chain / interleave"
+	ASP      4:2    "address stack pointer"
+	TTE      6      "tag transfer enable"
+	TIE      7      "tag interrupt enable"
+	STR      8      "start / busy"
+	TAG      16:16  "the DMAtag just read"
+note
+| Dn_MADR.  SPR selects the scratchpad rather than main memory, which is why
+| a physical address for the DMAC is not simply the low 28 bits.
+reg D_MADR 32 struct
+	ADDR     0:31   
+	SPR      31     
+note
+| Dn_QWC
+reg D_QWC 32 struct
+	QWC      0:16   
+
+note
+| Ten channels, 0x1000 apart up to channel 3 and 0x400 apart after it, with
+| CHCR at +0x00, MADR +0x10, QWC +0x20, TADR +0x30, ASR0 +0x40, ASR1 +0x50
+| and SADR +0x80.  Only the channels that actually have a given register get
+| a macro for it: source-chain channels have TADR, the two VU/GIF-side ones
+| have the address stack, and the scratchpad channels have SADR.
+at D0_CHCR      0x10008000 32  D_CHCR      "VIF0"
+at D0_MADR      0x10008010 32  D_MADR
+at D0_QWC       0x10008020 32  D_QWC
+at D0_TADR            0x10008030 32  D_TADR
+at D0_ASR0            0x10008040 32  D_ASR0
+at D0_ASR1            0x10008050 32  D_ASR1
+at D1_CHCR      0x10009000 32  D_CHCR      "VIF1"
+at D1_MADR      0x10009010 32  D_MADR
+at D1_QWC       0x10009020 32  D_QWC
+at D1_TADR            0x10009030 32  D_TADR
+at D1_ASR0            0x10009040 32  D_ASR0
+at D1_ASR1            0x10009050 32  D_ASR1
+at D2_CHCR      0x1000a000 32  D_CHCR      "GIF"
+at D2_MADR      0x1000a010 32  D_MADR
+at D2_QWC       0x1000a020 32  D_QWC
+at D2_TADR            0x1000a030 32  D_TADR
+at D2_ASR0            0x1000a040 32  D_ASR0
+at D2_ASR1            0x1000a050 32  D_ASR1
+at D3_CHCR      0x1000b000 32  D_CHCR      "fromIPU"
+at D3_MADR      0x1000b010 32  D_MADR
+at D3_QWC       0x1000b020 32  D_QWC
+at D4_CHCR      0x1000b400 32  D_CHCR      "toIPU"
+at D4_MADR      0x1000b410 32  D_MADR
+at D4_QWC       0x1000b420 32  D_QWC
+at D4_TADR            0x1000b430 32  D_TADR
+at D5_CHCR      0x1000c000 32  D_CHCR      "SIF0"
+at D5_MADR      0x1000c010 32  D_MADR
+at D5_QWC       0x1000c020 32  D_QWC
+at D6_CHCR      0x1000c400 32  D_CHCR      "SIF1"
+at D6_MADR      0x1000c410 32  D_MADR
+at D6_QWC       0x1000c420 32  D_QWC
+at D6_TADR            0x1000c430 32  D_TADR
+at D7_CHCR      0x1000c800 32  D_CHCR      "SIF2"
+at D7_MADR      0x1000c810 32  D_MADR
+at D7_QWC       0x1000c820 32  D_QWC
+at D8_CHCR      0x1000d000 32  D_CHCR      "fromSPR"
+at D8_MADR      0x1000d010 32  D_MADR
+at D8_QWC       0x1000d020 32  D_QWC
+at D8_SADR            0x1000d080 32  D_SADR
+at D9_CHCR      0x1000d400 32  D_CHCR      "toSPR"
+at D9_MADR      0x1000d410 32  D_MADR
+at D9_QWC       0x1000d420 32  D_QWC
+at D9_TADR            0x1000d430 32  D_TADR
+at D9_SADR            0x1000d480 32  D_SADR
+
+note
+| The address registers all carry the same scratchpad flag as MADR.  ASR0
+| and ASR1 are the two-deep return stack a call tag pushes onto.
+reg D_TADR 32 struct
+	ADDR      0:31   "tag address"
+	SPR       31     "memory / scratchpad select"
+reg D_ASR0 32 struct
+	ADDR      0:31   "address stack, entry 0"
+	SPR       31
+reg D_ASR1 32 struct
+	ADDR      0:31   "address stack, entry 1"
+	SPR       31
+reg D_SADR 32 struct
+	ADDR      0:14   "scratchpad address"
+
+block DMAC -- common registers
+note
+| The hold registers.  D_ENABLER is the readable one, D_ENABLEW the writable
+| one; they are the same register at two addresses.
+reg D_ENABLER 32 struct
+	CPND     16     "DMA suspended"
+reg D_ENABLEW 32 struct
+	CPND     16     
+note
+| D_CTRL
+reg D_CTRL 32 struct
+	DMAE     0      "DMA enable"
+	RELE     1      "cycle stealing enable"
+	MFD      2:2    "memory FIFO drain channel"
+	STS      4:2    "stall control source"
+	STD      6:2    "stall control drain"
+	RCYC     8:3    "release cycle"
+note
+| D_STAT.  The low half is sticky status, cleared by writing 1; the high
+| half is the interrupt masks, *toggled* by writing 1.
+reg D_STAT 32 struct
+	CIS0     0      "channel 0 interrupt"
+	CIS1     1      
+	CIS2     2      
+	CIS3     3      
+	CIS4     4      
+	CIS5     5      
+	CIS6     6      
+	CIS7     7      
+	CIS8     8      
+	CIS9     9      
+	SIS      13     "stall interrupt"
+	MEIS     14     "MFIFO empty interrupt"
+	BEIS     15     "bus error interrupt"
+	CIM0     16     "channel 0 interrupt mask"
+	CIM1     17     
+	CIM2     18     
+	CIM3     19     
+	CIM4     20     
+	CIM5     21     
+	CIM6     22     
+	CIM7     23     
+	CIM8     24     
+	CIM9     25     
+	SIM      29     "stall interrupt mask"
+	MEIM     30     "MFIFO empty interrupt mask"
+note
+| D_PCR
+reg D_PCR 32 struct
+	CPC0      0
+	CPC1      1
+	CPC2      2
+	CPC3      3
+	CPC4      4
+	CPC5      5
+	CPC6      6
+	CPC7      7
+	CPC8      8
+	CPC9      9
+	CDE0      16
+	CDE1      17
+	CDE2      18
+	CDE3      19
+	CDE4      20
+	CDE5      21
+	CDE6      22
+	CDE7      23
+	CDE8      24
+	CDE9      25
+	CPC      0:10  nostruct "channel priority control"
+	CDE      16:10 nostruct "channel DMA enable"
+	PCE      31     "priority control enable"
+note
+| D_SQWC -- interleave mode transfer and skip counts
+reg D_SQWC 32 struct
+	SQWC     0:8    "skip quadword count"
+	TQWC     16:8   "transfer quadword count"
+note
+| D_RBSR -- memory FIFO ring buffer size (a mask, so a power of two minus 1)
+reg D_RBSR 32 struct
+	RMSK     0:31   
+
+at D_CTRL       0x1000e000 32  D_CTRL
+at D_STAT       0x1000e010 32  D_STAT
+at D_PCR        0x1000e020 32  D_PCR
+at D_SQWC       0x1000e030 32  D_SQWC
+at D_RBSR       0x1000e040 32  D_RBSR
+at D_RBOR              0x1000e050 32  D_RBOR
+at D_STADR            0x1000e060 32  D_STADR
+at D_ENABLER    0x1000f520 32  D_ENABLER
+at D_ENABLEW    0x1000f590 32  D_ENABLEW
+
+reg D_STADR 32 struct
+	ADDR      0:31   "stall address"
+reg D_RBOR 32 struct
+	ADDR      0:31   "ring buffer origin"
+
+block GS privileged registers
+note
+| All 64 bits wide.  The SDK header leaves out the raw CRTC timing registers
+| (SMODE1, SRFSH, SYNCH1/2, SYNCV) because SetGsCrt owns them; they are here
+| for completeness, but going through the kernel call is still the right way
+| to set a video mode.
+note
+| GS_PMODE
+reg GS_PMODE 64 struct
+	EN1      0      "enable circuit 1"
+	EN2      1      "enable circuit 2"
+	CRTMD    2:3    "CRT mode, always 1"
+	MMOD     5      "alpha source for blending"
+	AMOD     6      "OUT1 alpha source"
+	SLBG     7      "blend with background"
+	ALP      8:8    "fixed alpha"
+note
+| GS_SMODE2
+reg GS_SMODE2 64 struct
+	INT      0      "interlace"
+	FFMD     1      "frame / field mode"
+	DPMS     2:2    "VESA DPMS mode"
+note
+| The masks that reach past bit 31 have to be built from a 64-bit constant:
+| the SDK could write 0x7ffL because its long was 64 bits, but ps2dev's n32
+| long is 32 and the shift would fall off the end.
+reg GS_DISPFB 64 struct
+	FBP      0:9    "base pointer / 2048"
+	FBW      9:6    "buffer width / 64"
+	PSM      15:5   "pixel store mode"
+	DBX      32:11  "x offset in the buffer"
+	DBY      43:11  "y offset in the buffer"
+note
+| GS_DISPLAYn -- where on the screen that buffer lands, in units of the
+| video clock.  DW and DH are widths minus one, which is why the SDK's
+| display macros all end in -1.
+reg GS_DISPLAY 64 struct
+	DX       0:12   "x position"
+	DY       12:11  "y position"
+	MAGH     23:4   "horizontal magnification"
+	MAGV     27:2   "vertical magnification"
+	DW       32:12  "width - 1"
+	DH       44:11  "height - 1"
+note
+| GS_BGCOLOR
+reg GS_BGCOLOR 64 struct
+	R        0:8    
+	G        8:8    
+	B        16:8   
+note
+| GS_CSR.  The event bits are sticky and cleared by writing 1 back, FLUSH
+| and RESET are commands, and FIELD says which field is being displayed --
+| that last one is how sceGsSyncV tells the fields apart.
+reg GS_CSR 64 struct
+	SIGNAL   0      "SIGNAL event"
+	FINISH   1      "FINISH event"
+	HSINT    2      "HSync interrupt"
+	VSINT    3      "VSync interrupt"
+	EDWINT   4      "rectangle write end"
+	FLUSH    8      "drawing suspend and flush"
+	RESET    9      "GS reset"
+	NFIELD   12     "NFIELD output"
+	FIELD    13     "field being displayed"
+	FIFO     14:2   "host interface FIFO status"
+	REV      16:8   "revision number"
+	ID       24:8   "GS id"
+note
+| GS_IMR -- set a bit to mask the corresponding GS_CSR event
+reg GS_IMR 64 struct
+	SIGMSK   8      
+	FINISHMSK 9      
+	HSMSK    10     
+	VSMSK    11     
+	EDWMSK   12     
+note
+| GS_BUSDIR -- 0 host to local, 1 local to host
+reg GS_BUSDIR 64 struct
+	DIR      0      
+alias GS_DISPFB1 GS_DISPFB struct
+alias GS_DISPFB2 GS_DISPFB struct
+alias GS_DISPLAY1 GS_DISPLAY struct
+alias GS_DISPLAY2 GS_DISPLAY struct
+
+at GS_PMODE     0x12000000 64  GS_PMODE
+at GS_SMODE1    0x12000010 64  -
+at GS_SMODE2    0x12000020 64  GS_SMODE2
+at GS_SRFSH     0x12000030 64  -
+at GS_SYNCH1    0x12000040 64  -
+at GS_SYNCH2    0x12000050 64  -
+at GS_SYNCV     0x12000060 64  -
+at GS_DISPFB1   0x12000070 64  GS_DISPFB1
+at GS_DISPLAY1  0x12000080 64  GS_DISPLAY1
+at GS_DISPFB2   0x12000090 64  GS_DISPFB2
+at GS_DISPLAY2  0x120000a0 64  GS_DISPLAY2
+at GS_EXTBUF        0x120000b0 64  GS_EXTBUF
+at GS_EXTDATA      0x120000c0 64  GS_EXTDATA
+at GS_EXTWRITE    0x120000d0 64  GS_EXTWRITE
+at GS_BGCOLOR   0x120000e0 64  GS_BGCOLOR
+at GS_CSR       0x12001000 64  GS_CSR
+at GS_IMR       0x12001010 64  GS_IMR
+at GS_BUSDIR    0x12001040 64  GS_BUSDIR
+at GS_SIGLBLID    0x12001080 64  GS_SIGLBLID           "GS_PMODE"
+
+note
+| The feedback write path: EXTBUF says where incoming video lands, EXTDATA
+| how it is sampled, and EXTWRITE turns it on.
+reg GS_EXTBUF 64 struct
+	EXBP      0:14   "buffer base pointer"
+	EXBW      14:6   "buffer width"
+	FBIN      20:2   "which input"
+	WFFMD     22     "frame / field"
+	EMODA     23:2   "how alpha is written"
+	EMODC     25:2   "how colour is written"
+	WDX       32:11  "x in the buffer"
+	WDY       43:11  "y in the buffer"
+reg GS_EXTDATA 64 struct
+	SX        0:12   "sample start x"
+	SY        12:11  "sample start y"
+	SMPH      23:4   "horizontal sampling rate"
+	SMPV      27:2   "vertical sampling rate"
+	WW        32:12  "width - 1"
+	WH        44:11  "height - 1"
+reg GS_EXTWRITE 64 struct
+	WRITE     0      "start / stop feedback writing"
+
+note
+| Set by the SIGNAL and LABEL GS registers; a SIGNAL interrupt is how the
+| GS tells the EE it reached a point in the display list.
+reg GS_SIGLBLID 64 struct
+	SIGID     0:32   "value from the last SIGNAL"
+	LBLID     32:32  "value from the last LABEL"
+
+block IPU
+
+note
+| The image processing unit -- MPEG macroblock decoding, colour space
+| conversion and the VQ decoder.  Commands go in through IPU_CMD and the
+| data streams through the two FIFOs.
+
+at IPU_CMD       0x10002000 32  IPU_CMD
+at IPU_CTRL      0x10002010 32  IPU_CTRL
+at IPU_BP        0x10002020 32  IPU_BP
+at IPU_TOP       0x10002030 64  IPU_TOP
+at IPU_out_FIFO  0x10007000 128 -
+at IPU_in_FIFO   0x10007010 128 -
+
+note
+| IPU_CMD reads back differently from how it is written, so it gets two
+| structs rather than one: writing gives the unit a command, reading returns
+| the result and the busy flag.
+reg IPU_CMD 64
+	OPTION    0:28   "command argument, on write"
+	DATA      0:32   "result, on read"
+	CODE      28:4   "command, on write"
+	BUSY      63     "command still running"
+
+raw
+> typedef struct {
+> 	uint64_t DATA   : 32;	/* result */
+> 	uint64_t p32    : 31;
+> 	uint64_t BUSY   :  1;	/* command still running */
+> } tIPU_CMD_read;
+>
+> typedef struct {
+> 	uint32_t OPTION : 28;	/* command argument */
+> 	uint32_t CODE   :  4;	/* command */
+> } tIPU_CMD_write;
+
+reg IPU_CTRL 32 struct
+	IFC       0:4    "quadwords in the input FIFO"
+	OFC       4:4    "quadwords in the output FIFO"
+	CBP       8:6    "coded block pattern"
+	ECD       14     "error code detected"
+	SCD       15     "start code detected"
+	IDP       16:2   "intra DC precision"
+	AS        20     "alternate scan"
+	IVF       21     "intra VLC format"
+	QST       22     "q scale type"
+	MP1       23     "MPEG1 bitstream"
+	PCT       24:3   "picture type"
+	RST       30     "reset"
+	BUSY      31     "busy"
+
+reg IPU_BP 32 struct
+	BP        0:7    "bit position in the input stream"
+	IFC       8:4    "quadwords in the input FIFO"
+	FP        16:2   "input FIFO stage counter"
+
+reg IPU_TOP 64 struct
+	BSTOP     0:32   "next 32 bits of the bitstream"
+	BUSY      63     "peek still in progress"
+
+block Timers
+
+note
+| Four 16-bit counters.  T0 and T1 have a hold register that latches the
+| count on an SBUS interrupt; T2 and T3 do not, and T3 is normally left to
+| the kernel.
+
+at T0_COUNT      0x10000000 32  T_COUNT
+at T0_MODE       0x10000010 32  T_MODE
+at T0_COMP       0x10000020 32  T_COMP
+at T0_HOLD       0x10000030 32  T_HOLD
+at T1_COUNT      0x10000800 32  T_COUNT
+at T1_MODE       0x10000810 32  T_MODE
+at T1_COMP       0x10000820 32  T_COMP
+at T1_HOLD       0x10000830 32  T_HOLD
+at T2_COUNT      0x10001000 32  T_COUNT
+at T2_MODE       0x10001010 32  T_MODE
+at T2_COMP       0x10001020 32  T_COMP
+at T3_COUNT      0x10001800 32  T_COUNT
+at T3_MODE       0x10001810 32  T_MODE
+at T3_COMP       0x10001820 32  T_COMP
+
+reg T_COUNT 32 struct
+	COUNT     0:16   "the count"
+reg T_MODE 32 struct
+	CLKS      0:2    "clock select"
+	GATE      2      "gate enable"
+	GATS      3      "gate source"
+	GATM      4:2    "gate mode"
+	ZRET      6      "clear on compare"
+	CUE       7      "count up enable"
+	CMPE      8      "compare interrupt enable"
+	OVFE      9      "overflow interrupt enable"
+	EQUF      10     "compare flag"
+	OVFF      11     "overflow flag"
+reg T_COMP 32 struct
+	COMP      0:16   "value to compare the count against"
+reg T_HOLD 32 struct
+	HOLD      0:16   "count latched by the SBUS interrupt"
+
+block VU memory
+
+note
+| The two vector units' memories, seen from the EE bus.  Micro memory holds
+| the microprogram and is written 64 bits at a time; data memory is
+| quadword.  VU0's are 4K each, VU1's 16K.
+
+at VU0_MICRO     0x11000000 64  -
+at VU0_MEM       0x11004000 128 -
+at VU1_MICRO     0x11008000 64  -
+at VU1_MEM       0x1100c000 128 -
