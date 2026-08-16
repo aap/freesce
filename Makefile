@@ -332,13 +332,28 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              WaitSema PollSema iPollSema \
              SleepThread WakeupThread iWakeupThread _iWakeupThread \
              GetThreadId \
-             Deci2Call deci2 tty
+             Deci2Call deci2 tty eestub padstub eeloadelf iopheap filestub
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
 
 $(LIBDIR)/sky_%.o: %.c | $(LIBDIR)
 	$(CC) $(CFLAGS) -DFREESCE_SKY_STUBS -c $< -o $@
+
+# eestub.c's device table initialises function-pointer fields of different
+# signatures from the same _nodev/_nulldev helpers (the 1.0 source did the
+# same, uncasted; gcc 2.x accepted it silently).  gcc 15 rejects the
+# mismatch, so the ps2dev build needs the warning suppressed.  The SCE
+# build (2.9) compiles the file as-is, which is what the byte parity
+# against the 1.0 reference requires: casts would change the relocation
+# form (symbol+0 instead of section-relative) and break the .data match.
+ifeq ($(TOOLCHAIN),ps2dev)
+$(LIBDIR)/eestub.o: ee/src/lib/kernl/eestub.c | $(LIBDIR)
+	$(CC) $(CFLAGS) -Wno-incompatible-pointer-types -c $< -o $@
+
+$(LIBDIR)/sky_eestub.o: ee/src/lib/kernl/eestub.c | $(LIBDIR)
+	$(CC) $(CFLAGS) -DFREESCE_SKY_STUBS -Wno-incompatible-pointer-types -c $< -o $@
+endif
 
 $(LIBDIR)/libkernl.a: $(KERNLOBJS)
 	$(AR) r $@ $(KERNLOBJS)
@@ -464,4 +479,18 @@ test: libs check-irx
 				make F="$(FSDK)/ee/lib" SIM="$(FSDK)/bin/sky" run'; \
 	fi
 
-.PHONY: all clean headers crt libs test check-irx
+# Byte-parity check for the 1.0-libkernl members (the eestub family).
+# Builds the member with the genuine 1.0 builder (2.9-ee-990721 from
+# EB-S8220) and diffs it function-by-function against the DTL-S12000
+# reference objects.  Point PARITYREF at the extracted 1.0 archive.
+PARITYCC ?= /u/aap/lib/ps2/EB-S8220/sce/ee/gcc/bin/ee-gcc
+PARITYREF ?= /u/aap/fun/toolps2/libdev-ref/kernl10
+
+kernl-check:
+	python3 scripts/memberdiff.py $(PARITYREF)/eestub.o ee/src/lib/kernl/eestub.c
+	python3 scripts/memberdiff.py $(PARITYREF)/padstub.o ee/src/lib/kernl/padstub.c
+	python3 scripts/memberdiff.py $(PARITYREF)/eeloadelf.o ee/src/lib/kernl/eeloadelf.c
+	python3 scripts/memberdiff.py $(PARITYREF)/iopheap.o ee/src/lib/kernl/iopheap.c
+	python3 scripts/memberdiff.py $(PARITYREF)/filestub.o ee/src/lib/kernl/filestub.c
+
+.PHONY: all clean headers crt libs test check-irx kernl-check
