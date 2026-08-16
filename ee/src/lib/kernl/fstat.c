@@ -4,8 +4,8 @@
  * SCE writes only st_mode and one other word, leaving the rest of the
  * caller's struct as it found it; freesce zeroes the whole thing first,
  * which is the same answer with no uninitialised fields in it. */
-#include "libkernl.h"
 #include <sys/stat.h>
+#include "libkernl.h"
 #include <string.h>
 
 int

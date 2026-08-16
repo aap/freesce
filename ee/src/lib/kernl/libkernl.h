@@ -15,6 +15,10 @@
 #define _FREESCE_LIBKERNL_H_
 
 #include <stdint.h>
+/* Pull in eekernel.h so every kernl source compiles against the same
+ * prototypes the SDK headers advertise: mismatches (wrong arg counts
+ * on kernel entries) then fail the build instead of the link. */
+#include <eekernel.h>
 
 int InitMainThread(unsigned gp, void *stack, int stack_size,
 		   void *args, void *root);
@@ -149,6 +153,7 @@ int _iEnableIntc(int intc);
 int _iDisableIntc(int intc);
 int _iEnableDmac(int dmac);
 int _iDisableDmac(int dmac);
+int _iWakeupThread(int tid);
 
 /* Top of the heap the kernel gave us; sbrk() may not pass it. */
 void *EndOfHeap(void);

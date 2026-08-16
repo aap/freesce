@@ -330,7 +330,8 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              sceSifSetDChain isceSifSetDChain sceSifGetReg sceSifSetReg \
              CreateSema DeleteSema SignalSema iSignalSema \
              WaitSema PollSema iPollSema \
-             SleepThread WakeupThread GetThreadId \
+             SleepThread WakeupThread iWakeupThread _iWakeupThread \
+             GetThreadId \
              Deci2Call deci2 tty
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
