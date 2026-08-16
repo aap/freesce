@@ -92,7 +92,7 @@ endif
 
 all: $(LIBDIR)/libdma.a $(LIBDIR)/libgraph.a $(SIFLIBS) \
      $(LIBDIR)/libpc.a $(LIBDIR)/libvu0.a $(LIBDIR)/libkernl.a \
-     $(LIBDIR)/libkernl_sky.a crt
+     $(LIBDIR)/libkernl_sky.a $(LIBDIR)/libdev.a crt
 
 # eeregs.h is generated from a register description rather than maintained by
 # hand, so that a field's mask, shift, bitfield member and accessor cannot
@@ -200,6 +200,41 @@ $(LIBDIR)/libcdvd.a: $(CDVDOBJS)
 VU0OBJS   = $(LIBDIR)/libvu0.o $(LIBDIR)/libvu0_erxexport.o \
             $(LIBDIR)/libvu0_entry.o
 
+# libdev -- the dev-mode control library.  Members so far: devvif0.o
+# and devvu0.o (reconstructed from the frozen 2.4/3.0.3 reference),
+# plus the entry/erxexport pair.  devvif0.o is byte-identical across
+# 2.4/3.0.3; devvu0.o is NOT -- 2.4's sceDevVu0GetCnd is a different
+# function (224B, no vf dump) while 3.0.3's is 364B with 32 sqc2; the
+# sources reconstruct the 3.0.3/TOOL shape.  Still missing for full
+# archive parity: devgif.o, devvif1.o, devvu1.o, devfont.o (the
+# console/font implementation).  NOTE: until those exist, linking
+# through sceDevGetErxEntries pulls undefined members -- normal links
+# never touch the erx path.
+DEVOBJS   = $(LIBDIR)/devvif0.o $(LIBDIR)/devvu0.o \
+            $(LIBDIR)/libdev_entry.o $(LIBDIR)/libdev_erxexport.o
+
+$(LIBDIR)/libdev.a: $(DEVOBJS)
+	$(AR) r $@ $(DEVOBJS)
+
+# devvu0's reference interleaves its cfc2/store pairs (no hoisting):
+# the scheduling pass must be off, same as libvu0 (whose reference was
+# built the same way).  devvif0 matches with scheduling on.  The
+# COP2 asm is written in the 2.9-era dialect (bare vfN/viN): the
+# ps2dev build sed-rewrites the register tokens before the modern
+# assembler, exactly like libvu0 (the 2.9 gas accepts the $-spellings
+# too, so the SCE branch compiles directly).
+$(LIBDIR)/devvu0.o: devvu0.c | $(LIBDIR)
+ifeq ($(TOOLCHAIN),ps2dev)
+	$(CC) $(CFLAGS) -fno-schedule-insns -fno-schedule-insns2 -S $< -o $@.s
+	sed -e 's/\bvf\([0-9][0-9]*\)/$$vf\1/g; s/\bvi\([0-9][0-9]*\)/$$vi\1/g' \
+	    -e 's/#APP$$/#APP\n	.set noat/' \
+	    -e 's/#NO_APP$$/	.set at\n#NO_APP/' \
+	    $@.s | $(CROSS)as -64 -mabi=eabi -o $@ -
+	rm -f $@.s
+else
+	$(CC) $(CFLAGS) -fno-schedule-insns -fno-schedule-insns2 -c $< -o $@
+endif
+
 $(LIBDIR)/libvu0.a: $(VU0OBJS)
 	$(AR) r $@ $(VU0OBJS)
 
@@ -245,7 +280,8 @@ endif
 # the original library's one-function-per-object layout.  Same arrangement
 # for libcdvd.c.
 VPATH := ee/lib ee/src/lib/dma ee/src/lib/graph ee/src/lib/pad \
-         ee/src/lib/pc ee/src/lib/kernl ee/src/lib/cdvd ee/src/lib/vu0
+         ee/src/lib/pc ee/src/lib/kernl ee/src/lib/cdvd ee/src/lib/vu0 \
+         ee/src/lib/dev
 
 # C/C++ runtime startup objects (crt0 + .init/.fini brackets + ctor lists).
 # The .ctors/.dtors machinery is only needed because gcc 2.9 emits
