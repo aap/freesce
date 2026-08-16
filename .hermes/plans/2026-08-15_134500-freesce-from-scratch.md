@@ -83,7 +83,7 @@ makeinfo failure -> manual xgcc install.
   exports are the model)
 - EE gdb — BUILT 2026-08-15 (gdb 4.17-sky-990430, host fixes committed
   as ed8ee398 on 2.9-sky-990430); installed at
-  /usr/local/freesce/bin/ee-gdb.  Classic sim flow: target sim, load,
+  /usr/local/freesce/ee/gcc/bin/ee-gdb.  Classic sim flow: target sim, load,
   run.
 
 ---
@@ -135,9 +135,9 @@ must change before use).
 
 ### install.sh [prefix] (default /usr/local/freesce)
 
-- plain recursive copy (rsync -a or cp -a) from dist/ — every file real
-- the ONLY aliases: bin/sky = hardlink of ee-run (same inode, no
-  dangling-link risk; or drop the alias entirely — aap's call)
+- plain recursive copy (rsync -a or cp -a) from dist/ — every file real;
+  NO aliases (the sky hardlink idea was dropped 2026-08-16: "sky" was
+  never an original name)
 - writes VERSION (repo commits + date)
 - no sudo needed if prefix owned by the user (current setup ✓)
 
@@ -164,10 +164,11 @@ must change before use).
    but the free-tree IOP tests need the SCE iop.ilb/headers present on
    the machine (as now). Acceptable for the first release?
 4. **Alias policy**: sky -> ee-run hardlink, or only ee-run?
+   (Resolved 2026-08-16: NO alias — "sky" was never an original name.)
 5. **ee-run location**: bin/ee-run (current) vs ee/gcc/bin/ee-run
-   (SCE put ee-gdb in ee/gcc/bin/)?  (Resolved 2026-08-15: ee-gdb IS
-   built and installed at /usr/local/freesce/bin/ee-gdb; the final
-   install path for both is still aap's call.)
+   (SCE put ee-gdb in ee/gcc/bin/)?
+   (Resolved 2026-08-16: BOTH live in ee/gcc/bin, per EB-S8220's
+   SCE/EE/GCC/bin layout; the top-level bin/ is gone.)
 6. **The two EE libs still borrowed** (libkernl/libscf/libsdr): the
    procedure leaves hooks (tests skip when absent) — OK?
 

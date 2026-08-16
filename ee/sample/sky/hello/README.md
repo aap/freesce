@@ -9,7 +9,8 @@ map), sources at /u/aap/othersrc/ee-gcc-sky430.
 
     make          # build hello.elf
     make run      # run it on the simulator
-    sky hello.elf # same thing by hand (sky lives in /usr/local/freesce/bin)
+    ee-run hello.elf # same thing by hand (ee-run lives in
+                      # /usr/local/freesce/ee/gcc/bin)
 
 Expected output:
 

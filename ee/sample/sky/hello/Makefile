@@ -1,7 +1,7 @@
 # freesce SKY hello -- build and run the hello sample on the simulator.
 #
 #   make          build hello.elf
-#   make run      build and run on SKY (/usr/local/freesce/bin/sky)
+#   make run      build and run on the sim (/usr/local/freesce/ee/gcc/bin/ee-run)
 #   make clean
 #
 # Uses only the installed drop-in SDK at /usr/local/freesce:
@@ -12,7 +12,7 @@ PATH := /usr/local/freesce/ee/gcc/bin:$(PATH)
 
 CC     = ee-gcc
 F      = /usr/local/freesce/ee/lib
-SIM   ?= /usr/local/freesce/bin/sky
+SIM   ?= /usr/local/freesce/ee/gcc/bin/ee-run
 CFLAGS = -O2 -mno-abicalls
 
 OBJS = hello.o monitor.o monitor_s.o

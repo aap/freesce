@@ -47,17 +47,19 @@ github.com/aap/{ee-gcc,iop-gcc} with branches pinned by env vars
 (EE_GCC_REPO/IOP_GCC_REPO/..._COMMIT -- local paths work for offline
 builds).  See the header comment in build.sh for all knobs.
 
-Library-only development (needs an EE toolchain on PATH — either the
-packaged one at $PREFIX/ee/gcc/bin or a local install):
+Library-only development (needs the installed freesce SDK at $FSDK,
+default /usr/local/freesce — override FSDK= for a staged prefix):
 
-    make TOOLCHAIN=sce
+    make                  # freesce's own ee-gcc (the default, parity)
+    make TOOLCHAIN=sce    # SCE's ee-gcc, comparing against the real SDK
+    make TOOLCHAIN=ps2dev # the free ps2dev gcc 15 -- strict-compiler check
 
-libpad/libcdvd are skipped automatically when no local SCE SDK
-supplies the SIF RPC headers (sifcmd.h/sif.h); they come from a local
-SCE SDK install until freesce ships its own SIF headers.  The default
-`make` builds with the free ps2dev toolchain (gcc 15) — useful as a
-strict-compiler check, but TOOLCHAIN=sce (the 2.9 drop-in) is the
-parity build.
+libpad/libcdvd build against freesce's own SIF headers (sifcmd.h/
+sif.h); no local SCE SDK is needed for them (the SIF RPC runtime is
+still a freesce TODO, but the headers suffice to build the libraries).
+The default `make` is the self-contained parity build against the
+prefix's own ee-gcc; TOOLCHAIN=ps2dev is an explicit strict-compiler
+check, not the parity build.
 
 ## Installed SDK layout (mirrors /usr/local/sce)
 
@@ -65,11 +67,12 @@ parity build.
                        ee-dvp-as, ...) + newlib
     ee/include         the freesce headers
     ee/lib             libraries, crt objects, app.cmd, linker scripts
-    ee/bin             ctorgen
-    ee/sample          example programs
-    bin/ee-run         the SKY simulator (sky [options] elf [args];
-                       bin/sky is a hardlink kept for the old name)
-    bin/ee-gdb         gdb 4.17-sky-990430 with the simulator built in
+    ee/gcc/bin        the EE toolchain (ee-gcc, ee-g++, ee-as, ee-ld,
+                      ee-dvp-as, ...) + newlib + ee-run (the SKY
+                      simulator) + ee-gdb -- SCE's own layout
+                      (EB-S8220's SCE/EE/GCC/bin); no bin/ at top level
+    ee/bin            ctorgen
+    ee/sample         example programs
     iop/gcc/           the IOP toolchain (mipsel-scei-elfl: gcc 2.8.1,
                        binutils 2.9.1, freesce specs, crt0.o)
     iop/bin/           the IOP module tools (ioplibgen, ioplibld,
@@ -78,12 +81,12 @@ parity build.
 
 ## Using it
 
-    export PATH=/path/to/prefix/ee/gcc/bin:/path/to/prefix/bin:$PATH
+    export PATH=/path/to/prefix/ee/gcc/bin:$PATH
     ee-gcc -nostartfiles -o app.elf \
       $F/crt0.o $F/crti.o $F/crtbegin.o app.o \
       -Wl,-T,$F/app.cmd -L$F -lgraph -ldma -lkernl \
       $F/crtend.o $F/crtn.o -lgcc
-    sky app.elf
+    ee-run app.elf
 
     For C++: build each object with ee-g++, run ctorgen over the
     objects (gcc 2.9 emits _GLOBAL_$I/_GLOBAL_$D functions but no
@@ -142,8 +145,8 @@ binutils 2.9.1) and the freesce reimplementations of SCE's module
 tools (iop/tools/), validated end-to-end against SCE's cdstream.irx.
 
 Next: newlib libc/libm (replaces the per-program monitor stubs and the
-SCE libc header dependency), freesce SIF headers (unblocks libpad/
-libcdvd on clean hosts), real-PS2 testing.
+SCE libc header dependency), freesce SIF RPC runtime (sifrpc.o/sifcmd.o
+-- the headers exist and suffice for libpad/libcdvd), real-PS2 testing.
 
 ## CI
 

@@ -1,39 +1,49 @@
 # freesce -- clean reimplementation of the SCE PS2 EE libraries.
 #
-# Builds with either toolchain:
+# Builds with one of three toolchains:
 #
-#	make			the free ps2dev toolchain (default)
-#	make TOOLCHAIN=sce	SCE's ee-gcc, for comparing against the SDK
+#	make				freesce's own ee-gcc, built from source by
+#					./build.sh && ./install.sh (default)
+#	make TOOLCHAIN=sce		SCE's ee-gcc, for comparing against the
+#					real SDK install in /usr/local/sce
+#	make TOOLCHAIN=ps2dev		the free ps2dev toolchain (gcc 15) --
+#					an explicit strict-compiler check,
+#					NOT the parity build
 #
-# Both use freesce's own ee*.h out of include/, so the two builds see exactly
-# the same declarations; -I puts them ahead of /usr/local/sce/ee/include even
-# when the SDK is installed.
+# The freesce and sce builds use the same 2.9-era compiler and flags, so
+# both are parity builds; freesce is the self-contained one (no SDK
+# needed).  All builds use freesce's own ee*.h out of ee/include/, which
+# -I puts ahead of any SDK or ps2sdk headers on the system.
 #
 # Layout (mirrors the SCE SDK's own tree):
 #
 #	ee/include/	the reimplemented public headers
 #	ee/src/lib/	sources, one directory per library (dma graph pc
-#			pad cdvd vu0 kernl)
+#			pad cdvd vu0 kernl dev)
 #	ee/lib/		the built .a files, their objects, and the crt
 #			sources + app.cmd that install into the prefix
 #	iop/		IOP crt0.c + tools/ (the module-tool reimplementations)
 #	regs/ tools/	regenerator for ee/include/eeregs.h
 
-TOOLCHAIN ?= ps2dev
+TOOLCHAIN ?= freesce
+
+# Where ./build.sh staged and ./install.sh installed the freesce SDK.
+# The default toolchain lives inside it.
+FSDK ?= /usr/local/freesce
 
 # libvu0.c is C with inline VU0-macro assembly, written in the 2.9-era
 # gas dialect (bare vfN/ACC/Q, numeric base registers).  The ps2dev
 # build compiles to assembly and sed-rewrites the register tokens for
-# the modern assembler; the SCE build feeds the 2.9 gas directly (see
-# the libvu0.a rule below).
+# the modern assembler; the freesce/sce builds feed the 2.9 gas
+# directly (see the libvu0.a rule below).
 PS2DEV   ?= /usr/local/ps2dev
 PS2SDK   ?= $(PS2DEV)/ps2sdk
 CROSS    := $(PS2DEV)/ee/bin/mips64r5900el-ps2-elf-
 
-# A local SCE SDK, when present, supplies the SIF RPC headers
-# (sifcmd.h/sif.h) that libpad/libcdvd need; the SIFLIBS gate below
-# checks for it under BOTH toolchains (override SCEINC= to force the
-# libraries off).
+# libpad/libcdvd build against freesce's own SIF headers (sifcmd.h/
+# sif.h in ee/include).  A local SCE SDK, when present, only adds an
+# extra header path for the sce build; override SCEINC= to force the
+# two libraries off.
 SCEINC     := $(wildcard /usr/local/sce/ee/include)
 SCELIBCINC := $(wildcard /usr/local/sce/ee/gcc/ee/include)
 
@@ -53,15 +63,15 @@ AR       := $(CROSS)ar
 # libraries that call into ps2sdk (libpad's SIF RPC) need them.
 CFLAGS   := -O2 -G0 -fno-strict-aliasing -I ee/include \
             -I $(PS2SDK)/ee/include -I $(PS2SDK)/common/include
-else
+else ifeq ($(TOOLCHAIN),sce)
 CC       := ee-gcc
 AR       := ar
 # The SDK headers are only needed by libpad/libcdvd's SIF RPC includes
-# (sifcmd.h/sif.h -- not yet reimplemented in freesce); ee/include/ still
-# comes first, so freesce's own headers win where both exist.  Those two
-# libraries also use libc headers (string.h etc.) which live in the SCE
-# gcc include dir.  Without a local SCE SDK both are dropped and the two
-# libraries are skipped (see SIFLIBS below).
+# (sifcmd.h/sif.h); ee/include/ still comes first, so freesce's own
+# headers win where both exist.  Those two libraries also use libc
+# headers (string.h etc.) which live in the SCE gcc include dir.
+# Without a local SCE SDK both are dropped and the two libraries are
+# skipped (see SIFLIBS below).
 # -mno-abicalls matches the e_flags of SCE's own SDK objects (0x20924001:
 # noreorder, mips3, no cpic); the 2.9 driver defaults to cpic, which
 # ld refuses to mix with non-cpic program objects.  -G0 keeps every
@@ -69,19 +79,30 @@ AR       := ar
 # scatters <=8-byte globals there).
 CFLAGS  := -O2 -mno-abicalls -G0 -I ee/include \
            $(if $(SCEINC),-I $(SCEINC)) $(if $(SCELIBCINC),-I $(SCELIBCINC))
+else
+# TOOLCHAIN=freesce (default): the prefix's own ee-gcc, built from source.
+CC       := $(FSDK)/ee/gcc/bin/ee-gcc
+AR       := $(FSDK)/ee/gcc/bin/ee-ar
+# libc headers (string.h etc.) come from the prefix's newlib; the same
+# flag/ABI comment as the sce branch applies (-mno-abicalls, -G0).
+# A local SCE SDK, when present, adds its header path as a fallback;
+# ee/include/ comes first either way, so freesce's headers always win.
+CFLAGS  := -O2 -mno-abicalls -G0 -I ee/include \
+           -I $(FSDK)/ee/gcc/ee/include \
+           $(if $(SCEINC),-I $(SCEINC))
 endif
 
 ASFLAGS  := $(CFLAGS) -x assembler-with-cpp
 
 LIBDIR   := ee/lib
 
-# libpad and libcdvd talk to the IOP over SIF RPC and need sifcmd.h/sif.h
-# plus libc headers (string.h).  Neither set is reimplemented in freesce
-# yet, so they come from a local SCE SDK install; without one the two
-# libraries are skipped (CI build, public tarballs).  Set SCEINC= (or
-# install a local SDK) to flip this.  The libc-header check is a
-# compiler probe, so it works whether string.h comes from newlib or a
-# local SDK.
+# libpad and libcdvd talk to the IOP over SIF RPC and need SIF headers
+# (sifcmd.h/sif.h -- freesce's own, in ee/include) plus libc headers
+# (string.h, from the prefix newlib or ps2sdk).  The libc-header check
+# is a compiler probe, so the gate works under every toolchain; set
+# SCEINC= to force the two libraries off.  (The SIF RPC runtime --
+# sifrpc.o/sifcmd.o -- is still a freesce TODO; the headers suffice
+# for building the libraries.)
 SIFLIBS :=
 HAVE_LIBC_HDRS := $(shell printf '#include <string.h>\n' | $(CC) $(CFLAGS) -E -x c - >/dev/null 2>&1 && echo yes)
 ifneq ($(strip $(SCEINC) $(wildcard ee/include/sifcmd.h)),)
@@ -379,11 +400,10 @@ clean:
 # --- From-scratch flow (./build.sh && ./install.sh, then these):
 # `make libs` builds the libraries against the INSTALLED toolchain and
 # installs them into the prefix; `make test` re-runs the regression
-# suite + audits against the installed SDK.  Both force TOOLCHAIN=sce:
-# the post-install build is always the SCE-parity build (the ps2dev
-# branch is a development convenience).  src/ is fetched by build.sh;
-# without it the test suite is skipped.
-FSDK ?= /usr/local/freesce
+# suite + audits against the installed SDK.  Both use the default
+# (freesce) toolchain -- the prefix's own ee-gcc -- so the post-install
+# build is always the self-contained parity build.  src/ is fetched by
+# build.sh; without it the test suite is skipped.
 SDKSRC ?= src
 
 # --- IOP module acceptance -------------------------------------------
@@ -452,7 +472,7 @@ else
 endif
 
 libs:
-	+$(MAKE) TOOLCHAIN=sce PATH="$(FSDK)/ee/gcc/bin:$$PATH" all
+	+$(MAKE) FSDK="$(FSDK)" all
 	mkdir -p "$(FSDK)/ee/lib" "$(FSDK)/ee/include"
 	cp $(LIBDIR)/*.a $(LIBDIR)/crt*.o $(LIBDIR)/app.cmd "$(FSDK)/ee/lib/"
 	# skip headers already in place through a dev symlink (cp refuses
@@ -467,16 +487,16 @@ test: libs check-irx
 		echo "test: $(SDKSRC)/sky not present (run ./build.sh once); skipping"; \
 		exit 0; \
 	fi
-	PATH="$(FSDK)/ee/gcc/bin:$(FSDK)/bin:$$PATH" \
-		sh -c 'cd "$(SDKSRC)/sky/tests" && ./run-all.sh "$(FSDK)/bin/sky"'
-	PATH="$(FSDK)/ee/gcc/bin:$(FSDK)/bin:$$PATH" \
+	PATH="$(FSDK)/ee/gcc/bin:$$PATH" \
+		sh -c 'cd "$(SDKSRC)/sky/tests" && ./run-all.sh "$(FSDK)/ee/gcc/bin/ee-run"'
+	PATH="$(FSDK)/ee/gcc/bin:$$PATH" \
 		sh -c 'cd "$(SDKSRC)/sky/tests/t5_crt" && \
 			F="$(FSDK)/ee/lib" CTORGEN="$(FSDK)/ee/bin/ctorgen" \
 			NM=ee-nm ./t5.sh'
 	@if [ -d "$(FSDK)/ee/sample/sky/hello" ]; then \
-		PATH="$(FSDK)/ee/gcc/bin:$(FSDK)/bin:$$PATH" \
+		PATH="$(FSDK)/ee/gcc/bin:$$PATH" \
 			sh -c 'cd "$(FSDK)/ee/sample/sky/hello" && make clean >/dev/null && \
-				make F="$(FSDK)/ee/lib" SIM="$(FSDK)/bin/sky" run'; \
+				make F="$(FSDK)/ee/lib" SIM="$(FSDK)/ee/gcc/bin/ee-run" run'; \
 	fi
 
 # Byte-parity check for the 1.0-libkernl members (the eestub family).

@@ -24,8 +24,8 @@
 #   --prefix DIR    staging prefix (default: ./dist).  The result is
 #                   RELOCATABLE: both gcc drivers resolve their exec
 #                   prefix from argv[0], so the tree (or the tarball)
-#                   can be moved anywhere; put $PREFIX/ee/gcc/bin,
-#                   $PREFIX/iop/gcc/bin and $PREFIX/bin on PATH.
+#                   can be moved anywhere; put $PREFIX/ee/gcc/bin and
+#                   $PREFIX/iop/gcc/bin on PATH.
 #   --force         rebuild the toolchains/sim/gdb even if present
 #   --no-tests      skip the regression suite
 #   --no-package    skip the tarball
@@ -153,8 +153,8 @@ build_sim() {
 		echo "sim: skipped (--skip-sim)"
 		return
 	fi
-	if have "$PREFIX/bin/ee-run" && [ -z "$FORCE" ]; then
-		echo "sim: already built in $PREFIX/bin/ee-run (use --force to rebuild)"
+	if have "$PREFIX/ee/gcc/bin/ee-run" && [ -z "$FORCE" ]; then
+		echo "sim: already built in $PREFIX/ee/gcc/bin/ee-run (use --force to rebuild)"
 		return
 	fi
 	echo "== SKY simulator =="
@@ -164,11 +164,11 @@ build_sim() {
 		> configure.log 2>&1 || die_log "configure sky sim" configure.log
 	make all-sim -j"$JOBS" \
 		> make-sim.log 2>&1 || die_log "sim build" make-sim.log
-	mkdir -p "$PREFIX/bin"
-	# SCE toolchain naming: the standalone simulator runner is ee-run
-	# ("sky" kept as an alias)
-	cp sim/mips/run "$PREFIX/bin/ee-run"
-	ln -sf ee-run "$PREFIX/bin/sky"
+	# SCE's toolchain naming: the simulator runner is ee-run, installed
+	# in ee/gcc/bin next to the compiler (EB-S8220's SCE/EE/GCC/bin
+	# layout).  "sky" was never an original name -- no alias.
+	mkdir -p "$PREFIX/ee/gcc/bin"
+	cp sim/mips/run "$PREFIX/ee/gcc/bin/ee-run"
 }
 
 build_gdb() {
@@ -176,16 +176,16 @@ build_gdb() {
 		echo "gdb: skipped (--skip-sim; gdb lives in the sim's configured tree)"
 		return
 	fi
-	if have "$PREFIX/bin/ee-gdb" && [ -z "$FORCE" ]; then
-		echo "gdb: already built in $PREFIX/bin/ee-gdb (use --force to rebuild)"
+	if have "$PREFIX/ee/gcc/bin/ee-gdb" && [ -z "$FORCE" ]; then
+		echo "gdb: already built in $PREFIX/ee/gcc/bin/ee-gdb (use --force to rebuild)"
 		return
 	fi
 	echo "== ee-gdb (4.17-sky-990430, SKY sim built in) =="
 	cd "$SRC/sky/build"
 	make -C gdb -j"$JOBS" \
 		> make-gdb.log 2>&1 || die_log "gdb build" make-gdb.log
-	mkdir -p "$PREFIX/bin"
-	cp gdb/gdb "$PREFIX/bin/ee-gdb"
+	mkdir -p "$PREFIX/ee/gcc/bin"
+	cp gdb/gdb "$PREFIX/ee/gcc/bin/ee-gdb"
 }
 
 build_libgloss() {
@@ -288,8 +288,7 @@ build_libs() {
 	# TOOLCHAIN on a dirty tree produces ABI-mixed members that the
 	# 2.9-era ld refuses ("linking abicalls files with non-abicalls").
 	make clean > /dev/null 2>&1 || true
-	PATH="$PREFIX/ee/gcc/bin:$PATH" \
-		make TOOLCHAIN=sce ${MAKE_VARS:-} -j"$JOBS" > make-libs.log 2>&1 \
+	make FSDK="$PREFIX" ${MAKE_VARS:-} -j"$JOBS" > make-libs.log 2>&1 \
 		|| die_log "freesce libs build" make-libs.log
 }
 
@@ -324,15 +323,15 @@ install_sdk() {
 
 run_tests() {
 	[ "$RUN_TESTS" = 1 ] || { echo "tests: skipped (--no-tests)"; return; }
-	export PATH="$PREFIX/ee/gcc/bin:$PREFIX/bin:$PATH"
+	export PATH="$PREFIX/ee/gcc/bin:$PATH"
 	echo "== regression: t1-t4 =="
-	(cd "$SRC/sky/tests" && ./run-all.sh "$PREFIX/bin/sky")
+	(cd "$SRC/sky/tests" && ./run-all.sh "$PREFIX/ee/gcc/bin/ee-run")
 	echo "== regression: t5 full crt chain =="
 	(cd "$SRC/sky/tests/t5_crt" && \
 		F="$PREFIX/ee/lib" CTORGEN="$PREFIX/ee/bin/ctorgen" NM=ee-nm ./t5.sh)
 	echo "== sample: ee/sample/sky/hello =="
 	(cd "$PREFIX/ee/sample/sky/hello" && make clean >/dev/null && \
-		make F="$PREFIX/ee/lib" SIM="$PREFIX/bin/sky" run)
+		make F="$PREFIX/ee/lib" SIM="$PREFIX/ee/gcc/bin/ee-run" run)
 	if [ -z "$SKIP_IOP" ]; then
 		echo "== iop toolchain smoke (compile/assemble, no link) =="
 		export PATH="$PREFIX/iop/gcc/bin:$PATH"
