@@ -1,0 +1,134 @@
+# LIBKERNL — reconstruction plan (1.0-first)
+
+Agreed with aap 2026-08-16.  This file is the tracker: per-member status,
+method, decisions.  Update as members land.
+
+## Version decision: 1.0 FIRST, then diff forward
+
+Target = SDK 1.0's libkernl.a (DTL-S12000, libs dated Sep 3 1999,
+/u/aap/lib/ps2/DTL-S12000/sce/ee/lib/libkernl.a; extracted to
+/u/aap/fun/toolps2/libdev-ref/kernl10/).  12 members, the ROOT of the
+lineage: 2.4 (22 members) is the first diff-forward milestone, 3.0.3
+(30 members) the delta pass after that.  10 of 2.4's members are
+byte-identical to 3.0.3's, so the forward pass reuses work heavily.
+
+## Toolchain (SOLVED 2026-08-16)
+
+The 1.0 builder is 2.9-ee-990721 — /u/aap/lib/ps2/EB-S8220/sce/ee/gcc
+(Linux i386; runs NATIVELY after glibc-32bit install on void).
+PROOF: the serialPutchar probe compiled with it is BYTE-IDENTICAL to
+1.0 kprintf.o's (0 differing instruction lines, incl. the frame-ful
+sibling call).  e_flags: 990721's default output = 0x20924001, same
+as the 1.0 refs; all 1.0 members are -G0 (no .sdata/.sbss).
+Our 2.9-ee-991111 is a near-twin: structurally identical codegen but
+NO frame-ful sibcall (990721 does; 991111's calls.c gate refuses) —
+a documented delta for the ee-gcc track, and the reason to build
+against 990721 for byte parity.
+
+## Decomposition decision
+
+One TU per member, exactly SCE's layout (klib.c, glue.c, deci2.c,
+tty.c, kprintf.c, sifcmd.c, sifrpc.c, eestub.c, filestub.c, padstub.c,
+eeloadelf.c, iopheap.c).  The current one-function-per-file split is
+absorbed into the member sources as they land.  The TOOL-vintage
+filestub/kprintf stay in the diag track (/u/aap/fun/toolps2/build/
+libkernl-tool/) and are NOT part of this library (their vintage is
+post-1.0; the 1.0 members are the roots to reverse).
+
+## Method per member
+
+1. Build against 990721 with the parity flags (-O2 -G0 -mno-abicalls,
+   e_flags 0x20924001; scheduling flags per member).
+2. scripts/memberdiff.py harness (Phase 0): build member, extract ref,
+   per-function normalized diff, score per function + per member.
+3. Chase deltas: asm/data/symbol classes byte-exact; C byte-exact via
+   source-shape work (the serialPutchar/kputchar probes show the scale:
+   0-diff and 7-line register-shape deltas from the same compiler).
+4. Archive check: member names, order, per-member U-sets.
+
+## STATUS TABLE (1.0 = 12 members, all -G0, flags 0x20924001)
+
+| member      | size  | symbols (1.0)                          | status |
+|-------------|-------|-----------------------------------------|--------|
+| klib.o      | 24235 | 130 T — the whole kernel API incl. thread/intr/cache/sema/SetAlarm/iWakeupThread (1.0 has NO separate thread.o/intr.o/cache.o/diei.o; no DIntr/EIntr/_iWakeupThread/InitThread yet) | PARTIAL — freesce's split files cover ~44 symbols (reversed vs 2.4/3.0.3); re-diff per function vs 1.0 |
+| glue.o      | 5068  | VSync VSyncSleepThread get_mem_info putnum close fstat getpid ioctl isatty kill lseek open read sbrk stat unlink write | PARTIAL — have the 2.4-era set; 1.0's VSyncSleepThread/get_mem_info/putnum differ from 2.4's VSync2/sceResetttyinit |
+| deci2.o     | 3212  | kputs + 10 sceDeci2* (NO GrpOpen/GrpClose yet) | PARTIAL — opus's deci2.o has the 13-fn 2.4 set; re-diff vs 1.0 |
+| tty.o       | 4600  | sceTtyInit sceTtyRead sceTtyWrite | PARTIAL — have them; verify vs 1.0 object |
+| kprintf.o   | 7636  | _printf 1368 kprintf 88 scePrintf 88 printfloat 416 ftoi 148 itof 184 deci2Putchar 176 kputchar 44 serialPutchar 52 | MISSING — stale row, corrected 2026-08-16: the TOOL-vintage kprintf.c was removed from the tree per the decomposition decision above (it's post-1.0, stays in the diag track); freesce currently has no kprintf.c at all. serialPutchar's byte-exactness (noted above) was against the diag-track probe, not a landed member. |
+| sifcmd.o    | 7384  | SIF command layer (1.0 shape)          | MISSING |
+| sifrpc.o    | 8480  | SIF RPC layer (1.0 shape)              | MISSING |
+| eestub.o    | 6600  | sceOpen sceClose sceRead sceWrite sceLseek sceIoctl over the dev table ("sim"=fs_*, "pads"/"pad"=pad_*, ""=nodev); 80B Dev slots, 16x36B IOB table, get_iob/new_iob/get_dev + _nodev/_nulldev helpers | LANDED 2026-08-16 — 9/11 functions byte-exact (incl. new_iob, get_iob, sceClose/Read/Write/Lseek/Ioctl); get_dev = structural (register-choice delta); sceOpen = 0.93 (sched2 store-order delta in the dispatch block). .data/.rodata/.bss/.rel.data byte-exact. |
+| filestub.o  | 5148  | fs_init fs_open fs_close fs_read fs_write fs_lseek fs_ioctl + fs_open_intr/fs_read_intr (the DRFP reply copiers) -- the "sim" backend: host file server 0x80000001, per-op fnos 1-5 from the dev slots, async bit = (flag>>15)&1, fs_ioctl cmd 1 polls CheckStatRpc | LANDED 2026-08-16 -- 1/9 byte-exact (fs_ioctl); the rest structural (62/62, 40/40, 32/32 ins counts all match). bss EXACT as of the 2026-08-16 review round (cd@0, rdata@0x40, _open_data@0x80, _close_data@0x190, _lseek_data@0x1a0, _read_intr_data@0x1c0, _read_data@0x1f0, _write_data@0x210, size 36B -- was mis-declared 24B, see notes/REVIEW-kernl10-2026-08-16.md; the "1.0 buffer overflow" framing in VERIFY-kernl10 trap #5 was wrong, there is no overflow in the reference). Residual classes (documented, shared with the other members): register allocation, the sll-24 byte-compare, srl-vs-dsrl on the mode extract, the delay nops. |
+| padstub.o   | 2972  | pad_init pad_open pad_close pad_read pad_ioctl -- the "pads"/"pad" backend over the SIF pad server (0x80000002): bind+spin init, RPC open/close (fnos from dev+0x1c/0x24), 24B uncached pad-state copy, ioctl cmd 1 = uncached addr | LANDED 2026-08-16 -- 4/5 byte-exact (pad_open/close/read/ioctl); pad_init = 0.83 (the delay-spin's loop rotation: the ref carries two nops -- label/loop alignment -- and hoists the first decrement; semantics identical). bss/.rodata exact incl. "bind errr\n" as of the 2026-08-16 review round (_open_data was declared u_int[10]/40B, ref is 8B; fixed to [2]). |
+| eeloadelf.o | 2148  | sceSifLoadElf ONLY (2.4's eeloadfile.o = 12 fns) | LANDED 2026-08-16 -- 0/1 exact: the single function is structural (86 vs 87 ins, 0.73 -- register allocation + the ref's sll-24 byte-compare idiom vs our beqz); the bind/spin/copy/RPC flow all verified. .data/.bss/.rodata exact (_le_bind=-1, _le_data 264B, cd@0x108); re-confirmed by the 2026-08-16 review round (only member of the five with no bss-size issue, alongside eestub.o). |
+| iopheap.o   | 3488  | sceSifAllocIopHeap sceSifFreeIopHeap sceSifInitIopHeap sceSifLoadIopHeap (2.4's has 11) | LANDED 2026-08-16 -- 2/4 byte-exact (Alloc/Free); Init 0.96; Load 0.53 (the copy loop + the frame/allocation; the do-while spelling is the right shape). bss/data/rodata exact as of the 2026-08-16 review round: cd@0, rdata@0x40 (aligned 64), _aih_data@0x80 (aligned 64), _fih_data@0x90, _lih_data@0xa0, size 260B (was mis-declared 264B); "iop heapinit\n"/"bind errr\n"/"iop heap init exit \n"/"name %s nsize %d\n". |
+
+## Work order
+
+Phase 0  memberdiff.py harness (build/score loop vs kernl10/) — DONE;
+         record per-member 1.0-vs-2.4 function diffs (forward-pass map).
+Phase 1  stub/syscall class: klib.o's raw syscalls, eestub.o, padstub.o.
+         eestub.o and padstub.o = LANDED (see table). klib.o's raw
+         syscalls still open (it's the 130-symbol PARTIAL row).
+Phase 2  small C: eeloadelf.o, iopheap.o = LANDED (see table).
+         glue.o, tty.o, deci2.o still PARTIAL (2.4-era sources on hand,
+         not yet re-diffed vs 1.0).
+Phase 3  filestub.o (fs_* core) = LANDED (see table). kprintf.o is back
+         to MISSING (the TOOL-vintage source was removed from the tree,
+         see the STATUS TABLE row) — needs a fresh 1.0 reconstruction,
+         not a retarget.
+Phase 4  sifcmd.o, sifrpc.o (the big C members).
+Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
+         identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
+         kprintf2, gp, converterr, iopnotify, thread additions).
+
+## eestub.o reconstruction findings (recorded 2026-08-16)
+
+- SCE's 1.0 C is GOTO-heavy.  sceLseek needed three out-of-line bodies
+  each ending in `goto l_ret` to reproduce the ref's block order; the
+  structured if/else-if spelling produced a different (semantically
+  identical) tree.  get_dev is the same but its exact spelling (which
+  label precedes the loop top) is still one step away -- the search
+  narrowed it to "l_adv's p++ sits before the loop header" (see
+  /tmp/getdev_variants.c V5).
+- The Cygnus branch-likely (.l) forms come from reorg.c's annul-true
+  slot fill: a conditional branch is converted to .l when its delay
+  slot cannot be filled from the fallthrough.  sceOpen's `beql` (init
+  == _nulldev) is the cascade of: op-local keeps v0 live across the
+  dispatch -> the 0x10000000 constant lands in v1 -> the lui cannot
+  hoist above `jalr v1` -> the slot stays empty -> reorg converts to
+  beql + eagerly duplicates the lui into the slot (the nop at +0x5c).
+  Reproduced by declaring the open call through a local fn pointer
+  (op = dev->open) and putting dev->refcnt++ BEFORE the call.
+- `extern void sceSifInitRpc(u_int)` (void, not int): a non-void
+  prototype leaves a live result pseudo in v0 after the call, which
+  changes the next constant's register (li v1 vs li v0).
+- A vestigial block-scope `static int lflag[2]` (bss@0, 8 bytes) was
+  needed for the .bss layout; its bss position proved SCE declared
+  _iob/errno AFTER the early functions in the file.  Symbol name is
+  lflag.N where N is cc1's block-static counter (cosmetic; ours = .3).
+- BUG FOUND, REPRODUCED: the fd computation `(int)(iob - _iob) |
+  0x10000` compiles with the 990721 pointer-subtraction sequence
+  (mult by 0x38E38E39) but NO mfhi -- the sra hits the unshifted
+  byte difference, so the fd is idx*9 | 0x10000, not idx | 0x10000.
+  With get_iob's fd<16 check the 1.0 layer supports only ~1 usable
+  fd.  A genuine 990721 codegen bug shipped in 1.0; the TOOL vintage
+  (16-byte IOBs, >> 4) shows how SCE later outgrew it.
+- (void *) casts on function pointers in the table initialisers are
+  NOT acceptable for parity: 2.9 changes the relocation form (symbol
+  + addend 0 vs the ref's section-relative 0x10000000 placeholders).
+  gcc 15 needs -Wno-incompatible-pointer-types instead (Makefile has
+  a per-object rule).
+- Remaining deltas to chase when convenient: get_dev's register
+  assignment (a2/a3 permutation from some spelling detail) and
+  sceOpen's dispatch store order (the ref keeps source order with
+  the call-arg moves interleaved; our sched2 hoists sw zero to the
+  block top).  Both are documented, not semantic.
+
+## Binary reference points (version history)
+
+- 1.0: DTL-S12000 (12 members) — THIS track.
+- TOOL diag corpus (post-1.0, pre-2.4): libkernl-tool/ diag track;
+  kprintf family nearly 1.0-identical, filestub = 1.0 core grown.
+- 2.4: /usr/local/sce_24 (22 members), 10 identical to 3.0.3.
+- 3.0.3: /usr/local/sce (30 members).

@@ -126,8 +126,11 @@ originals and the three deliberate differences.
 ## Status
 
 Done: toolchain, crt (binary-matched to the SDK), libgraph, libdma,
-libpc, libvu0, libkernl (both flavours), SKY simulator integration,
-regression suite, CI packaging.
+libpc, libvu0, libkernl (both flavours, functionally — enough to link
+newlib and the samples), SKY simulator integration, regression suite,
+CI packaging. A separate, ongoing effort is reconstructing libkernl for
+byte-exact parity against each SDK vintage starting from 1.0; see
+LIBKERNL-PLAN.md and issues.txt for that tracker's current state.
 
 libpad and libcdvd (with SIF headers) are complete and verified: a
 2026-08-15 review against the reference objects found 13 behavioural

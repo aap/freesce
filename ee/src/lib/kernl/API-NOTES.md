@@ -1,9 +1,15 @@
 # libkernl API extension — extracted contract notes
 
-For whoever implements the missing libkernl functions (demoreel's gap
-list, as of 2026-08-15): EIntr, DIntr, AddIntcHandler,
-RemoveIntcHandler, EnableIntc, DisableIntc, AddDmacHandler,
-EnableDmac, SyncDCache, VSync, VSync2, SetGsCrt, GsPutIMR.
+**Status: implemented 2026-08-15.** This started as a gap list for
+demoreel (EIntr, DIntr, AddIntcHandler, RemoveIntcHandler, EnableIntc,
+DisableIntc, AddDmacHandler, EnableDmac, SyncDCache, VSync, VSync2,
+SetGsCrt, GsPutIMR) — all of it landed the same day and is tracked,
+committed C in this directory (`DIntr.c`, `EIntr.c`, `AddIntcHandler.c`,
+etc.). Kept here as a reference for the syscall numbers and hardware
+algorithms below, not as a to-do list. This covers the 2.4/TOOL-era
+functional set only — it predates and is separate from the 1.0-first
+byte-parity reconstruction; for that track's current status see
+`../../../LIBKERNL-PLAN.md` and `../../../issues.txt`.
 
 All facts below were extracted from the SDK's shipped libkernl.a
 (/usr/local/sce/ee/lib/libkernl.a, members in /tmp/klib/), reference
@@ -72,6 +78,35 @@ invent):
   noreorder + explicit nops).
 - SCE's eekernel.h declares most of these (the other agent verified
   eekernel.h is complete against the SDK), so match those signatures.
+
+## The newlib glue layer (glue.o, added 2026-08-15)
+
+newlib builds fine for this target but has no `sys/` port, so the ten
+bare-metal entries it expects were missing. That layer is not newlib's:
+SCE keeps it in libkernl's `glue.o`, and freesce now does too — `sbrk`,
+`read`, `write`, `open`, `close`, `lseek`, `fstat`, `stat`, `unlink`,
+`ioctl`, `isatty`, `getpid`, `kill`, `sceResetttyinit`, plus `EndOfHeap`
+(syscall 62) and the two SIF DMA syscalls (`sceSifSetDma` 119,
+`sceSifDmaStat` 118).
+
+Two things worth knowing about the shape of it, both taken from SCE's
+`glue.o` rather than invented:
+
+- **There is no file system behind the newlib backend.** `open`, `stat`
+  and `unlink` set `EIO` and fail; `close` and `lseek` return -1 without
+  touching errno. Files come from the `sceOpen()` family (libdev's
+  contract, implemented in libkernl's `eestub.o`/`filestub.o` — see
+  `../../../LIBKERNL-PLAN.md`), which applications call directly (librw's
+  `ps2file.cpp` does exactly that). The backend exists so `malloc` and
+  `printf` work, nothing more.
+- **stdio goes to the TTY**, not to a file: `write` takes fd 1 and 2,
+  `read` takes fd 0, and the first of either calls `sceTtyInit()`. That
+  is why `read`/`write`/`sceResetttyinit` are one object here and not
+  three — they share the "already opened" flag, as SCE's do.
+
+`fstat` differs from SCE's in one harmless way: SCE writes `st_mode` and
+one other word and leaves the rest of the caller's struct alone, freesce
+zeroes the whole thing first. Same answer, no uninitialised fields.
 
 ## Status of the demoreel link (newlib landed)
 

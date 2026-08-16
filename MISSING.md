@@ -1,9 +1,18 @@
 # freesce — headers vs the SDK originals
 
-Status as of 2026-08-13: **nothing is missing.**  Every macro, typedef,
-struct, function prototype and register accessor that the SDK's `eetypes.h`,
-`eeregs.h`, `eestruct.h` and `eekernel.h` declare is present in `ee/include/`,
-and every value has been checked against the original rather than assumed.
+## Current status (2026-08-16)
+
+**Nothing is missing.** Every macro, typedef, struct, function prototype
+and register accessor that the SDK's `eetypes.h`, `eeregs.h`, `eestruct.h`
+and `eekernel.h` declare is present in `ee/include/`, and every value has
+been checked against the original rather than assumed. First verified
+2026-08-13; `stdint.h`, `sifdev.h` and `sifrpc.h` were added 2026-08-15 to
+build librw (see "History" below) without changing this.
+
+**Scope:** this file covers headers only. It does not track which
+*library object code* is implemented — e.g. whether `libkernl.a`'s
+`sifrpc.o` or `filestub.o` exist yet. For that, see `issues.txt` and
+`LIBKERNL-PLAN.md`.
 
 ## How that is checked
 
@@ -60,7 +69,12 @@ Plus the pre-existing, cosmetic ones:
 - The `extern __inline__` helpers carry `__attribute__((gnu_inline))`, needed
   to keep gnu89 semantics under a C99-or-later compiler.
 
-## Added 2026-08-15, to build librw
+## History
+
+Dated additions, kept for provenance. None of this is a to-do list —
+current gaps are tracked in `issues.txt`/`LIBKERNL-PLAN.md`, not here.
+
+### 2026-08-15 — stdint.h, sifdev.h, sifrpc.h, to build librw
 
 `stdint.h` (new — the SDK has none, and neither does any gcc old enough to
 target the EE the way Sony did).  `#include_next` on a toolchain that ships
@@ -87,109 +101,6 @@ relies on it.  librw's `ps2device.cpp` reaches `DI`/`EI`, `FlushCache`,
 `AddIntcHandler` and the `INTC_*`/`DMAC_*` channel numbers through
 `<libdma.h>` → `<eeregs.h>` alone, and compiles against the stock SDK for
 exactly that reason.
-
-## libkernl, 2026-08-15
-
-The interrupt, DMAC and GS-CRTC entries librw needs, taking libkernl from the
-8 crt0-support objects to 41.  Added: `DIntr`/`EIntr`;
-`{,i}{Enable,Disable}{Intc,Dmac}` and the raw `_`-prefixed calls behind them;
-`Add/Remove{Intc,Dmac}Handler` and the `2` forms; `SetGsCrt`, `GsPutIMR`,
-`GsGetIMR`, `iGsPutIMR`, `SetVSyncFlag`; `VSync`, `VSync2`; `SyncDCache`,
-`iSyncDCache`.
-
-All 19 syscall numbers were read out of SCE's `libkernl.a` rather than
-guessed, and verified against it after the fact — `li $v1,N; syscall` for the
-same N in every case, byte-identical code for the thin wrappers.  Worth
-recording that the interrupt-context calls use *negative* numbers on their
-own (`_iEnableIntc` is -26 where `_EnableIntc` is 20), not the negation of
-the thread-context one.
-
-`DIntr` loops: `di` does not take effect until the pipeline drains, so it
-re-reads `Status.EIE` after a `sync.p` and retries until the bit is actually
-clear.  SCE does the same; without it a caller can return from `DIntr` with
-interrupts still live.  The `Enable*`/`Disable*` wrappers bracket the kernel
-call in `DIntr`/`EIntr` and restore the previous state rather than assuming
-it, again following `intr.o`.  `VSync` is not a syscall at all — it clears
-INTC_STAT bit 2 (VBLANK_START), spins until it sets, and clears it again.
-
-### One deliberate simplification
-
-`SyncDCache(start, end)` flushes the whole data cache instead of walking the
-range.  SCE's `cache.o` steps 64 bytes at a time and, for each of the two
-ways, loads the tag (`cache 0x10`/DXLTG), masks it with `0xfffff000`, checks
-it against the range and writes the line back only on a hit
-(`cache 0x14`/DXWBIN).  A full flush is a superset of the requested range —
-correct, and slower in proportion to how little of the cache the caller cared
-about.  Worth doing exactly if it ever shows up in a profile; not worth
-guessing at.
-
-### SKY stubs
-
-`FREESCE_SKY_STUBS` matters more here than elsewhere, because two of these
-would hang the simulator rather than merely misbehave:
-
-- `VSync`/`VSync2` return immediately.  Nothing raises VBLANK_START in the
-  simulator, so the poll loop would never end.
-- `DIntr`/`EIntr` are no-ops returning 0 ("interrupts were off"), so the
-  callers that restore state do nothing.  This follows the reasoning already
-  in `EnableInt.c`: `ei` on SKY raises a spurious interrupt that lands in the
-  fake monitor ROM.
-- `SetVSyncFlag` sets both flags immediately, so `VSync2` never waits on a
-  flag nothing will ever set.
-- The handler-registration and GS-IMR calls are no-ops returning 0.
-
-### The newlib backend (second pass)
-
-newlib builds fine for this target but has no `sys/` port, so the ten
-bare-metal entries it expects were missing.  That layer is not newlib's:
-SCE keeps it in libkernl's `glue.o`, and freesce now does too — `sbrk`,
-`read`, `write`, `open`, `close`, `lseek`, `fstat`, `stat`, `unlink`,
-`ioctl`, `isatty`, `getpid`, `kill`, `sceResetttyinit`, plus `EndOfHeap`
-(syscall 62) and the two SIF DMA syscalls (`sceSifSetDma` 119,
-`sceSifDmaStat` 118).  libkernl is 56 members now.
-
-Two things worth knowing about the shape of it, both taken from SCE's
-`glue.o` rather than invented:
-
-- **There is no file system behind the newlib backend.**  `open`, `stat`
-  and `unlink` set `EIO` and fail; `close` and `lseek` return -1 without
-  touching errno.  Files come from the `sceOpen()` family in libdev, which
-  applications call directly (librw's `ps2file.cpp` does exactly that).
-  The backend exists so `malloc` and `printf` work, nothing more.
-- **stdio goes to the TTY**, not to a file: `write` takes fd 1 and 2,
-  `read` takes fd 0, and the first of either calls `sceTtyInit()`.  That
-  is why `read`/`write`/`sceResetttyinit` are one object here and not
-  three — they share the "already opened" flag, as SCE's do.
-
-`fstat` differs from SCE's in one harmless way: SCE writes `st_mode` and
-one other word and leaves the rest of the caller's struct alone, freesce
-zeroes the whole thing first.  Same answer, no uninitialised fields.
-
-### Still missing after this pass
-
-15 symbols, all of them the SIF stack, needed by freesce's own libpad,
-libcdvd and libgraph as much as by any application:
-
-| symbols | SCE object | size |
-|---|---|---|
-| `sceTtyInit/Read/Write` | `tty.o` → `deci2.o` → `Deci2Call` (syscall 124) | 1.4K + 0.6K |
-| `sceOpen sceClose sceRead sceWrite sceLseek` (+27 more) | `filestub.o` | 16K |
-| `sceSifInitRpc sceSifBindRpc sceSifCallRpc` | `sifrpc.o` | 4.3K |
-| `sceSifAddCmdHandler sceSifRemoveCmdHandler` | `sifcmd.o` | 2K |
-| `sceSifLoadModule` | `eeloadfile.o` | 3.4K |
-| `scePrintf` | `kprintf2.o` | 5.4K |
-
-`tty.o` is the cheapest and unlocks `printf` on hardware; it needs
-`deci2.o`, which is a thin dispatcher over one syscall.  A `<sif.h>` is
-owed too — libpad currently reaches for the SDK's (or ps2sdk's
-`sifdma.h`) to get `sceSifDmaData`.
-
-Unrelated fix in the same pass: `Exit.c`'s SKY halt was spelled
-`break 0xffff0`, which ee-gcc 2.9's assembler takes but binutils 15 rejects —
-it wants the two 10-bit halves the instruction actually has. Now
-`break 0x3ff,0x3f0`, which both accept and which assembles to the same word
-(`0x03fffc0d`) under either. This was breaking the default `make`; the
-same fix went into libkernl/ExitThread.c's SKY halt.
 
 ## Not in the SDK's eeregs.h either
 
