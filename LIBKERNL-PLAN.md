@@ -46,6 +46,15 @@ post-1.0; the 1.0 members are the roots to reverse).
    0-diff and 7-line register-shape deltas from the same compiler).
 4. Archive check: member names, order, per-member U-sets.
 
+## Warning policy
+
+The SCE (2.9) parity build intentionally emits 20 warnings, all
+"initialization from incompatible pointer type" in eestub.c's dev table
+(casting the fn pointers would change the .data relocation form -- see
+the Makefile comment by the per-object rule).  Everything else must
+stay at ZERO warnings; the zero-warnings check is on the build log
+minus eestub.c.
+
 ## STATUS TABLE (1.0 = 12 members, all -G0, flags 0x20924001)
 
 | member      | size  | symbols (1.0)                          | status |
