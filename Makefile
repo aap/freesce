@@ -342,7 +342,7 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              iGsPutIMR SetVSyncFlag VSync2 \
              EndOfHeap _iWakeupThread \
              deci2 tty eestub padstub eeloadelf iopheap filestub glue klib \
-             sifcmd sifrpc
+             sifcmd sifrpc kprintf
 
 # 42 of klib.o's 130 names used to be separate per-function files here.
 # 29 were byte-identical 1.0 syscalls, absorbed into klib.c (deleted:
@@ -522,5 +522,6 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF)/kprintf.o ee/src/lib/kernl/kprintf.c -I ee/include
 
 .PHONY: all clean headers crt libs test check-irx kernl-check

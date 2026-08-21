@@ -716,3 +716,96 @@ robustness gaps in the verification tooling, not yet fixed.
     and already documented as external).
     This completes libkernl 1.0's Phase 4.  kprintf.o is now the only
     remaining MISSING member of the 12-member 1.0 milestone.
+
+--- libkernl 1.0, kprintf.o (2026-08-21) ---
+#21 kprintf.o RECONSTRUCTED: the printf engine, 9 functions (6 global --
+    _printf, kprintf, scePrintf, ftoi, itof, printfloat -- plus the 3
+    LOCAL putchar backends kputchar/serialPutchar/deci2Putchar).  This
+    completes the 12-member 1.0 libkernl.a milestone.
+    Started from the diag-track TOOL-vintage probe
+    (/u/aap/fun/toolps2/build/libkernl-tool/kprintf.c, built against
+    gstext.elf 2002-2006) rather than from scratch -- it's a separate,
+    independent clean-room reconstruction, not SCE source, and several
+    pieces of it already matched 1.0 byte-for-byte (itof 184B, printfloat
+    416B), a strong signal the underlying algorithm shape was right even
+    though the vintage wasn't 1.0.  Found and fixed three real bugs in
+    it along the way, all independent of the vintage question -- i.e.
+    they were wrong for ANY vintage, not just "not 1.0 yet":
+    (1) _printf's inner switch dispatches on c = *p - '0' (a delta from
+    '0', bounds-checked to 0..72 against a genuine 73-entry .rodata jump
+    table in the 1.0 object), but the TOOL file's case labels were raw
+    character literals ('l', 'h', 'o', ...) -- a 0..72 delta can never
+    equal a literal like 108 ('l'), so every real format specifier fell
+    through to the default literal-character-print case.  Confirmed by
+    extracting the switch into a standalone host program and running it
+    under regular gcc: %05d/%s/%c/etc. all printed as literal characters
+    instead of formatting.  Fixed by writing each label as `'X'-'0'`.
+    (2) The dp* soft-double helpers (dpcmp/dpsub/dpmul/dpdiv/dpadd) were
+    typed `uint64_t' in the TOOL file but called with genuine double
+    literals (dpmul(x,1e6), dpcmp(x,0.1)) -- silently a VALUE conversion,
+    not a bit-reinterpretation, so dpmul(x,1e6) passed the integer
+    1000000 and dpcmp(x,0.1) passed 0.  Root-caused via isolated host
+    test programs: a `uint64_t'-typed literal never gets pooled to
+    .rodata under this compiler regardless of how it's written (always
+    synthesized inline via lui/ori/dsll), while a genuine `double'-typed
+    parameter reproduces 1.0's exact .rodata pooling -- 0.1 and 1e6 each
+    pooled once per load site (not deduplicated), 1.0/10.0 not pooled at
+    all (cheap two-instruction inline synthesis, zero low word). Fixed
+    by retyping the dp*/fptodp/__fixunsdfdi/__floatdidf signatures to
+    genuine double/float and writing genuine double literals; bridged
+    the remaining uint64_t-bits boundary in itof (dead code, see below)
+    with a union-based bitcast.
+    (3) pad/mod (the active zero-pad width and l/h length modifier) were
+    declared once at _printf's function scope in the TOOL file, so a
+    modifier from one %-conversion silently carried over into the next
+    -- "%05d %d" would wrongly zero-pad the second %d too.  1.0's object
+    resets both unconditionally at the top of every outer-loop pass
+    (zeroed as a branch delay-slot filler, before even testing for '%'),
+    confirmed by reading the disassembly's register-zeroing pattern.
+    Fixed by moving the pad/mod declarations inside the outer loop.
+    Symbol bindings differ from every other vintage checked (TOOL/2.4/
+    3.0.3): in 1.0, _printf/kprintf/scePrintf/ftoi/itof/printfloat are
+    all GLOBAL (readelf -Ws); only the putchar backends plus count/
+    _putchar stay LOCAL, same as every other vintage.
+    kputchar/deci2Putchar/serialPutchar/ftoi/kprintf/scePrintf now land
+    at the reference's exact instruction count; .data (8B) and .bss
+    (128B) are byte-exact.  kprintf and scePrintf turned out to be
+    structurally IDENTICAL except for which function address goes into
+    _putchar -- the TOOL file's scePrintf saved and restored the old
+    _putchar around the call, but 1.0's disassembly shows no save/
+    restore in either function: scePrintf permanently switches _putchar
+    to deci2Putchar, same as kprintf permanently (re)sets it to
+    serialPutchar.  Fixed by dropping the save/restore and adding the
+    explicit assignment to kprintf.
+    Two residuals left, both real but understood, and both pure gcc-2.9
+    scheduling/allocation artifacts rather than structural gaps:
+    printfloat (86/104 ins, .rodata 340B vs ref 356B) -- traced via
+    relocations that 1.0 reloads the 1e6 .rodata constant separately in
+    each branch of the if/else that computes `scale' (once before the
+    do-while, once before the while), even though there is only ONE
+    dpmul(x,1e6) call site either way (the reference merges them back
+    to a single jal after the branches converge, same as ours) -- pure
+    load scheduling, not source duplication; splitting the source-level
+    call into both branches to try to force it had zero effect, since
+    -O2's redundancy elimination merges it right back.  The reference
+    also carries one dead 8-byte zero-double .rodata entry (traced: not
+    used by any load in the function) we don't reproduce.  _printf
+    (360/342 ins) needs one extra saved register (6 vs the reference's
+    5: s0-s4) because gcc 2.9's allocator doesn't coalesce the o/x/d/u
+    cases' value+pointer working pair onto the same two physical
+    registers the way 1.0's does -- confirmed the source doesn't
+    matter much here: hoisting the per-case t/v/v0 locals to a single
+    shared declaration at the switch's enclosing scope (matching the
+    reference's apparent reuse pattern) improved the byte-match ratio
+    but didn't close the instruction count. itof (48/46 ins) is
+    confirmed dead code -- zero call sites anywhere in the real 1.0
+    binary, and the TOOL file's own original comment already said it
+    was uncalled there too -- so left as the lowest-priority residual.
+    kprintf.c is now in KERNLFUNCS; both libkernl.a and libkernl_sky.a
+    build clean with no new undefined symbols beyond the expected
+    newlib/libgcc soft-float and divide helpers (dpcmp/dpsub/dpmul/
+    dpdiv/dpadd/fptodp/__fixunsdfdi/__floatdidf/__udivdi3/__umoddi3)
+    and the pre-existing __errno/printf/_end.
+    This completes libkernl 1.0's Phase 4 and the full 12-member 1.0
+    milestone: every member of the SDK 1.0 libkernl.a is now LANDED and
+    integrated into the shipped build.

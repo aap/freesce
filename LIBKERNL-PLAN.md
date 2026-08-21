@@ -63,7 +63,7 @@ minus eestub.c.
 | glue.o      | 5068  | VSync VSyncSleepThread get_mem_info putnum close fstat getpid ioctl isatty kill lseek open read sbrk stat unlink write | LANDED 2026-08-21 — 17/17 byte-exact, .data exact, no .bss/.rodata (matches ref). Second 100% member after deci2.o. Absorbed 13 2.4-era per-function files (close/fstat/getpid/ioctl/isatty/kill/lseek/open/sbrk/stat/unlink/ttyglue/VSync -- all git-rm'd) into one glue.c; VSync2/SetVSyncFlag are a later addition and stay in VSync2.c, untouched. See issues.txt #17. |
 | deci2.o     | 3212  | kputs + 10 sceDeci2* (NO GrpOpen/GrpClose yet) | LANDED 2026-08-21 — 10/10 byte-exact, no .data/.bss/.rodata (ref has none either). Dropped GrpOpen/GrpClose (2.4+ addition, not in 1.0) and a wrong "4th word work-area" theory: sceDeci2Open's args[3] is never written in 1.0 -- it passes stack garbage to Deci2Call, no work-area allocation exists in the object at all. See issues.txt #16. |
 | tty.o       | 4600  | sceTtyInit sceTtyRead sceTtyWrite | RE-DIFFED 2026-08-21 — 3/7 byte-exact (QueueInit, QueuePeekWriteDone, QueuePeekReadDone); .rodata/.bss byte-exact. sceTtyHandler/sceTtyWrite/sceTtyRead/sceTtyInit structural (register alloc + scheduling). Two real bugs found+fixed: `socket` field needed `volatile` (dead-store-forwarding was eliding a reload the ref has); sceTtyWrite called 2.4-era DIntr()/EIntr() where 1.0 has raw unconditional `di`/`ei` (no diei.o yet, matches eestub.c's idiom). See issues.txt #15. |
-| kprintf.o   | 7636  | _printf 1368 kprintf 88 scePrintf 88 printfloat 416 ftoi 148 itof 184 deci2Putchar 176 kputchar 44 serialPutchar 52 | MISSING — stale row, corrected 2026-08-16: the TOOL-vintage kprintf.c was removed from the tree per the decomposition decision above (it's post-1.0, stays in the diag track); freesce currently has no kprintf.c at all. serialPutchar's byte-exactness (noted above) was against the diag-track probe, not a landed member. |
+| kprintf.o   | 7636  | _printf 1368 kprintf 88 scePrintf 88 printfloat 416 ftoi 148 itof 184 deci2Putchar 176 kputchar 44 serialPutchar 52 | LANDED 2026-08-21 — fresh 1.0 reconstruction, started from the diag-track TOOL-vintage probe (gstext.elf 2002-2006) and corrected forward. kputchar/deci2Putchar/serialPutchar/ftoi/kprintf/scePrintf all at the reference's exact instruction count (kprintf and scePrintf are structurally identical except which function goes into `_putchar`, no save/restore); .data (8B) and .bss (128B) byte-exact. printfloat (86/104 ins) and _printf (360/342 ins) carry real but understood residuals: gcc 2.9 reloads printfloat's `1e6` .rodata constant once per branch even though there is only one `dpmul(x,1e6)` call site (traced via relocations), plus one dead 8-byte zero-double pool entry we don't reproduce (.rodata 340B vs ref 356B); _printf needs one extra saved register because gcc 2.9's allocator doesn't coalesce the o/x/d/u cases' value+pointer pair onto the same two registers 1.0's does. itof (48/46 ins) is confirmed dead code (zero call sites in the real binary; the TOOL file's own original comment already said so) and deprioritized. Three real bugs found and fixed in the TOOL-vintage source along the way, independent of any vintage question: (1) `_printf`'s inner switch compared a 0..72 delta (`c = *p - '0'`) against raw-character-literal case labels that could never match — every specifier fell through to the literal-char default; (2) the `dp*` soft-double helpers were typed `uint64_t` and called with genuine double literals (`dpmul(x,1e6)`, `dpcmp(x,0.1)`), a silent truncating value-conversion instead of a bit-reinterpretation — confirmed by isolated host tests showing `uint64_t`-typed literals never pool to `.rodata` under this compiler while genuine `double` literals reproduce 1.0's exact pooling pattern; (3) `pad`/`mod` were declared once at function scope instead of being reset per `%`-conversion, so a satisfied width/length modifier would leak into the next conversion. See issues.txt #21. |
 | sifcmd.o    | 7384  | SIF command layer (1.0 shape)          | LANDED 2026-08-21 — 8/16 functions byte-exact plus .data (4B) and .bss (616B) exact, confirming the full internal `_data_table` struct layout. The other 8 are structural matches with residuals of the same accepted class as elsewhere in this tree (register/scheduling choice, ratio 0.58-0.97), except `_sceSifCmdIntrHdlr` (ref 70 / ours 60 ins, ratio 0.28) whose gap is fully understood: a redundant bitfield mask GCC emits in the reference but not here, a `slt`/`movn` dead-code quirk that always resolves to the simpler `(size+15)>>4` we write directly, and a branch-likely scheduling choice GCC makes differently depending on delay-slot filler availability. Cross-checked struct layout and algorithm shape against ps2sdk's independently-written `ee/kernel/src/sifcmd.c`, which resolved a real mystery: `_data_table`'s offset-8 word (previously guessed "busy") is `iopbuf`, the IOP-side receive address `_change_addr`'s handler patches. **Integrated into KERNLFUNCS/the shipped build.** See issues.txt #19. |
 | sifrpc.o    | 8480  | SIF RPC layer (1.0 shape)              | LANDED 2026-08-21 — 5/18 functions byte-exact, plus .data (4B) and .bss (4132B) exact. The other 13 land at the reference's *exact* instruction count with only register-allocation/scheduling residuals -- no structural gaps left. Cross-checked against ps2sdk's independently-written ee/kernel/src/sifrpc.c for the algorithm shape, confirmed 1.0 predates its client_table addition (_data_table is a 9-word struct, not ps2sdk's 11; the "extra" two words are still there as unused1/unused2 padding, matching ps2sdk's own naming for its equivalent field) and confirmed 1.0's synchronization is thread-based (GetThreadId/SleepThread/iWakeupThread), not semaphore-based -- sifrpc.o's relocations never reference CreateSema/WaitSema/iSignalSema at all. freesce's own sifrpc.h, written before this reconstruction, already anticipated the thread-based design correctly (`tid` field where a later SDK has `sema_id`). **Integrated into KERNLFUNCS/the shipped build.** See issues.txt #20. |
 | eestub.o    | 6600  | sceOpen sceClose sceRead sceWrite sceLseek sceIoctl over the dev table ("sim"=fs_*, "pads"/"pad"=pad_*, ""=nodev); 80B Dev slots, 16x36B IOB table, get_iob/new_iob/get_dev + _nodev/_nulldev helpers | LANDED 2026-08-16 — 9/11 functions byte-exact (incl. new_iob, get_iob, sceClose/Read/Write/Lseek/Ioctl); get_dev = structural (register-choice delta); sceOpen = 0.93 (sched2 store-order delta in the dispatch block). .data/.rodata/.bss/.rel.data byte-exact. |
@@ -82,12 +82,17 @@ Phase 2  DONE. small C: eeloadelf.o, iopheap.o, deci2.o, glue.o = LANDED
          (see table). tty.o re-diffed 2026-08-21 (see table, issues.txt
          #15; not 100% but re-diffed and improved, same as eestub.o's
          acceptance bar). deci2.o and glue.o are both 100% byte-exact.
-Phase 3  filestub.o (fs_* core) = LANDED (see table). kprintf.o is back
-         to MISSING (the TOOL-vintage source was removed from the tree,
-         see the STATUS TABLE row) — needs a fresh 1.0 reconstruction,
-         not a retarget.
-Phase 4  DONE. sifcmd.o and sifrpc.o (the big C members) = LANDED (see
-         table). Only kprintf.o remains MISSING for the 1.0 milestone.
+Phase 3  filestub.o (fs_* core) = LANDED (see table). kprintf.o needed a
+         fresh 1.0 reconstruction (not a retarget) — DONE, see table.
+Phase 4  DONE. sifcmd.o, sifrpc.o and kprintf.o (the big C members) =
+         LANDED (see table). All 12 members of the 1.0 milestone are now
+         LANDED and integrated into KERNLFUNCS/the shipped build.
+Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
+         17 members; 9 carryover members + cache/intr/thread/tlbfunc/
+         tlbtrap/iopreset/iopinfo/eeloadfile).  ALL 9 carryovers were
+         rebuilt at 2.0 (0/9 byte-identical), so this is a real
+         reconstruction milestone, not a rename pass.  filestub becomes
+         the 8-fn sce* family; eestub/padstub gone.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -140,5 +145,12 @@ Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
 - 1.0: DTL-S12000 (12 members) — THIS track.
 - TOOL diag corpus (post-1.0, pre-2.4): libkernl-tool/ diag track;
   kprintf family nearly 1.0-identical, filestub = 1.0 core grown.
+  (2026-08-21: TOOL's itof matches 1.0 but 2.0 rewrote itof — so the
+  TOOL kprintf is pre-2.0; its 19-fn filestub is ahead of 2.0's 8-fn —
+  the TOOL env is its own branch, not a linear release point.)
+- 2.0: DTL-S12010 (17 members, Aug 2000 disc, clean) — Milestone 1.5.
+  0/9 carryover members byte-identical; refs extracted on demand via
+  ar p (script: ~/lib/ps2/compare-sdks.py).
 - 2.4: /usr/local/sce_24 (22 members), 10 identical to 3.0.3.
+  CAVEAT: mixed tree — 2.4.3 readmes + 2.5-era crt0.s/app.cmd.
 - 3.0.3: /usr/local/sce (30 members).
