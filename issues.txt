@@ -855,3 +855,91 @@ robustness gaps in the verification tooling, not yet fixed.
     pre-existing sceSifBindRpc/sceSifCallRpc/memcmp/memcpy/memset/
     strncpy set.  make kernl-check shows no regressions in any other
     member.
+
+#23 cache.o RECONSTRUCTED: SDK 2.0's D-cache range operations, 4
+    public functions (SyncDCache, iSyncDCache, InvalidDCache,
+    iInvalidDCache) plus 2 static helpers (_sceSDC, _sceIDC) and one
+    tiny asm-bundling helper (_fs_tagaddr).  Second 2.0 member landed
+    this session, picked for being the smallest brand-new (not
+    carryover) member and having ZERO external relocations (confirmed
+    from the reference's .rel.text: the only two targets are its own
+    _sceSDC/_sceIDC) -- no SIF/RPC/libc dependency at all, unlike
+    eeloadfile.o.
+    Algorithm: for each of 64 index slots * 2 ways, `cache 0x10,<way>`
+    (Index Load Tag) loads the line's tag, `TagLo & 0xfffff000` plus
+    the index reconstructs the physical address that line currently
+    caches, and if it falls in the caller's [lo,hi] range, `cache
+    0x14,<way>` (writeback, Sync) or `cache 0x16,<way>` (invalidate)
+    acts on just that line -- never a full cache flush.  SyncDCache/
+    InvalidDCache additionally bracket the walk with a DIntr/EIntr-
+    *shaped* critical section that is fully inlined rather than a real
+    call (consistent with the zero-relocation finding), and round the
+    caller's [start,end) down to 64-byte boundaries first; the
+    i-variants skip the bracket (already atomic in interrupt context)
+    and tail-call straight into the walk.
+    Result: _sceSDC and iSyncDCache EXACT; _sceIDC/iInvalidDCache
+    differ from the reference only in branch/jump-target address text
+    (cosmetic -- the function sits at a different absolute offset in
+    the two objects, every instruction word is bit-identical, same
+    class as eeloadfile.o's jal-target false positives); SyncDCache/
+    InvalidDCache carry one small real register-allocation residual
+    (reference writes the initial `mfc0 $s0,$12` straight into the
+    callee-saved $s0 it needs to survive the call; ours routes it
+    through $v1 first).
+    Findings:
+    - A genuine COP0-read scheduling hazard: reading TagLo (`mfc0
+      %0,$28`) immediately followed by a dependent use in separate C
+      statements makes gcc insert a spurious extra nop the reference
+      doesn't have, unless something independent is available to fill
+      the gap (confirmed real, not helper-specific, since the file's
+      OTHER mfc0 -- Status/$12 -- doesn't need the fix because its next
+      statement is naturally independent).  Fixed by bundling the read
+      and the mask into one `.set noreorder`/`.set reorder`-wrapped asm
+      block (_fs_tagaddr()): took _sceSDC/_sceIDC from 42/40 to a
+      fully EXACT 40/40.  Tried the same bundling trick on SyncDCache's
+      analogous Status read -- made it WORSE (28 ins instead of 30,
+      different reshuffling) -- reverted; it's a targeted fix for a
+      specific observed gap, not a general-purpose one.
+    - A per-address-iteration trailing `sync` easy to miss: each of the
+      loop's 64 iterations ends with one more unconditional `sync`
+      after BOTH ways' conditional blocks, before the index increments
+      -- distinct from the `sync` that opens each way's tag load.
+      Missing it didn't just cost one instruction: without a real
+      instruction to fall through to, gcc's scheduler turned two plain
+      bnez+nop branch pairs into bnezl with the loop increment hoisted
+      into the now-conditional delay slot -- a missing instruction
+      manifesting as extra, differently-shaped code elsewhere.
+    - SyncDCache/InvalidDCache needed a FREESCE_SKY_STUBS branch the
+      initial pass didn't have: the inlined bracket issues a real `ei`
+      on the taken path, which EnableInt.c already documents as unsafe
+      on the SKY simulator (spurious interrupt into the fake monitor
+      ROM, observed to re-run main()).  Added SKY no-op bodies for all
+      four public functions and guarded the real implementation and its
+      two static helpers under #else, avoiding an unused-static warning
+      on the SKY build.
+    - Superseded, not merely added to, klib.c: 1.0's klib.o already has
+      SyncDCache/iSyncDCache as plain raw-syscall slots (101/-105); a
+      new KERNLFUNCS member defining them too would collide.  Deleted
+      both bodies from klib.c (both branches: SKY no-op and hardware
+      _fs_sc2) and updated its header comment/count (130 names shipped
+      from klib.c -> 128; the "names with a 2.4-forward sibling" list
+      -> 7, since SyncDCache/iSyncDCache moved from "later-SDK sibling
+      parked elsewhere" to "actually shipped, from cache.c").  Same
+      shape of change as eeloadfile.o replacing eeloadelf.c, just at
+      symbol grain instead of whole-file grain.
+    - The old 2.4-forward/SyncDCache.c/iSyncDCache.c simplification
+      (flush the WHOLE D-cache via FlushCache(0) instead of walking the
+      range, explicitly because the two-way walk was "not worth
+      guessing at" without a reference object) is now superseded by
+      real knowledge: this session had the real DTL-S12010 object in
+      hand, so cache.c implements the actual walk.  Those two files are
+      now purely historical curiosities (their SDK vintage was never
+      confirmed as 2.0 specifically, unlike everything landed this
+      session).
+    cache.c is now in KERNLFUNCS.  Both libkernl.a and libkernl_sky.a
+    build clean; cache.o resolves to exactly one definition of each of
+    its four public names (checked with ee-nm, no duplicate with
+    klib.o).  Zero warnings on all three toolchains (990721 parity
+    compiler, freesce's own installed ee-gcc, ps2dev's
+    mips64r5900el-ps2-elf-gcc 15.2.0 with -Wall, both hardware and
+    -DFREESCE_SKY_STUBS builds).

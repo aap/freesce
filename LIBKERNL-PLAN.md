@@ -8,24 +8,28 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  1 of 17 real members reconstructed at 2.0 vintage
-  (`eeloadfile.o`, landed 2026-08-21, unblocking librw's
-  `sceSifLoadModule`).  The other 16 (9 carryovers that need a full
-  rebuild at 2.0's shape + 6 new members + 1 empty placeholder) are
-  NOT started.  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5" below.
+  2 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  (landed 2026-08-21, unblocking librw's `sceSifLoadModule`) and
+  `cache.o` (landed 2026-08-21, real SyncDCache/InvalidDCache + i-
+  variants, superseding 1.0's two syscall-slot stand-ins of the same
+  names).  The other 15 (7 carryovers that need a full rebuild at
+  2.0's shape + 6 new members + 1 empty placeholder) are NOT started.
+  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
   build from 1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/
   filestub/iopheap (all still the members LANDED under the 1.0
-  milestone) plus one 2.0-vintage `eeloadfile.o` (replacing 1.0's
-  `eeloadelf.o`) and its link-completeness shim `klibinfo20.c`.  This
-  is safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
-  see the mix column in the 2.0 status table for exactly which vintage
-  each currently-built member is.
+  milestone, klib.c now minus its old SyncDCache/iSyncDCache syscall
+  slots) plus two 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
+  `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`) and
+  `cache.o` (new at 2.0, no 1.0 file to replace).  This is safe
+  because the SIF RPC ABI didn't change between 1.0 and 2.0 — see the
+  mix column in the 2.0 status table for exactly which vintage each
+  currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 16 remaining 2.0 members if 2.0-specific byte-parity becomes
+  of the 15 remaining 2.0 members if 2.0-specific byte-parity becomes
   a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
-  diff-forward).  Neither has started; see "Work order" below.
+  diff-forward).  Neither is complete; see "Work order" below.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -108,7 +112,8 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | member      | role                              | status         | shipped as |
 |-------------|------------------------------------|----------------|------------|
 | eeloadfile.o | renamed+grown from eeloadelf.o (1->7 fns) | **LANDED 2026-08-21** — see "Milestone 1.5 eeloadfile.o RESULTS" below | 2.0 |
-| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (drops InitMainThread/InitHeap/InitSys/EnableInt/DIntr/EIntr from the raw syscall table — moves to intr.o/thread.o) | not started | 1.0 |
+| cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | **LANDED 2026-08-21** — see "Milestone 1.5 cache.o RESULTS" below | 2.0 |
+| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (drops InitMainThread/InitHeap/InitSys/EnableInt/DIntr/EIntr from the raw syscall table — moves to intr.o/thread.o) | not started | 1.0 minus SyncDCache/iSyncDCache (moved to cache.o) |
 | glue.o      | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | deci2.o     | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | tty.o       | carryover, 0/9 byte-identical      | not started    | 1.0 |
@@ -117,7 +122,6 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | not started | 1.0 (9-fn `fs_*` core) |
 | iopheap.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
-| cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | not started | n/a (freesce has no equivalent yet) |
 | intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | not started | n/a (freesce's own per-function 1.0-shaped files fill these names today, see klib.o's row in the 1.0 table) |
 | thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | not started | n/a |
 | tlbfunc.o   | NEW — TLB entry manipulation + ExpandScratchPad + SetDebugHandler | not started | n/a |
@@ -156,12 +160,17 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          17-member milestone): reconstruct eeloadfile.o alone, replacing
          eeloadelf.c -- see "Milestone 1.5 findings" below for the full
          member diff and the eeloadfile.o disassembly.  DONE 2026-08-21,
-         see "Milestone 1.5 eeloadfile.o RESULTS" below.  Current
-         per-member status for all 17 real 2.0 members: "STATUS TABLE —
-         SDK 2.0 / Milestone 1.5" above.  The other 16 members stay out
-         of scope for now; 1.0-vintage klib/glue/deci2/tty/kprintf/
-         sifcmd/sifrpc/filestub/iopheap mix fine with a 2.0-vintage
-         eeloadfile.o since the SIF RPC ABI didn't change between them.
+         see "Milestone 1.5 eeloadfile.o RESULTS" below.  Picked off a
+         second member the same session: cache.o (real SyncDCache/
+         InvalidDCache + i-variants, superseding klib.c's two 1.0
+         syscall-slot stand-ins of the same names) -- DONE 2026-08-21,
+         see "Milestone 1.5 cache.o RESULTS" below.  Current per-member
+         status for all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 /
+         Milestone 1.5" above.  The other 15 members stay out of scope
+         for now; 1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/
+         sifrpc/filestub/iopheap mix fine with 2.0-vintage eeloadfile.o
+         and cache.o since the SIF RPC ABI didn't change between 1.0
+         and 2.0 and cache.o has no external dependencies at all.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -396,8 +405,11 @@ above:
   above).  Resolved with a new file, `ee/src/lib/kernl/klibinfo20.c`
   (added to `KERNLFUNCS`), holding just this one symbol -- not folded
   into klib.c, to keep that already-landed 1.0-vintage member's own
-  byte-parity bookkeeping (127/130) undisturbed.  Move it into klib.c
-  (and delete the shim) if/when a full 2.0 klib rebuild happens.
+  byte-parity bookkeeping (127/130 at the time) undisturbed.  Move it
+  into klib.c (and delete the shim) if/when a full 2.0 klib rebuild
+  happens.  (klib.c's own count later became 125/128 when cache.o
+  landed and took SyncDCache/iSyncDCache with it -- see "Milestone 1.5
+  cache.o RESULTS" below.)
 - **1.0's `eeloadelf.c` is retired** (`git rm`, recoverable from
   history) now that `eeloadfile.c` covers `sceSifLoadElf` via the
   shared `_sceSifLoadElfPart` helper.  `KERNLFUNCS` and `kernl-check`
@@ -411,3 +423,117 @@ above:
   object (only two stores to `*data`, nothing touches offsets 8/12);
   reproduced as-is rather than "fixed", per this tree's standing policy
   of matching observed SCE behaviour over assumed intent.
+
+## Milestone 1.5 cache.o RESULTS (landed 2026-08-21)
+
+Second 2.0 member picked off the same session as eeloadfile.o, chosen
+for being the smallest brand-new (not carryover) member: 6 functions,
+`.text` only (no `.data`/`.rodata`/`.bss`), and **zero external
+relocations** -- confirmed from the reference's `.rel.text`: the only
+two targets are its own `_sceSDC`/`_sceIDC`.  No SIF/RPC/libc
+dependency at all, unlike eeloadfile.o.
+
+`ee/src/lib/kernl/cache.c`.  Four public entry points (`SyncDCache`,
+`iSyncDCache`, `InvalidDCache`, `iInvalidDCache`) share one static
+two-way D-cache walk (`_sceSDC` for sync/writeback, `_sceIDC` for
+invalidate): for each of 64 index slots * 2 ways, `cache 0x10,<way>`
+(Index Load Tag) loads the line's tag, `TagLo & 0xfffff000` plus the
+index reconstructs the physical address that line currently caches,
+and if it falls in the caller's `[lo,hi]` range, `cache 0x14,<way>`
+(writeback) or `cache 0x16,<way>` (invalidate) acts on just that line
+-- never a full cache flush.  `SyncDCache`/`InvalidDCache` additionally
+bracket the walk with a DIntr/EIntr-*shaped* critical section that is
+fully inlined rather than a call to `DIntr()`/`EIntr()` (consistent
+with the zero-relocation finding above), and round the caller's
+`[start,end)` down to 64-byte (one cache line) boundaries first.  The
+i-variants skip the critical section (already atomic in interrupt
+context) and tail-call straight into the walk (`j`, not `jal` -- no
+stack frame, matching the reference).
+
+Result: `_sceSDC` and `iSyncDCache` **EXACT**; `_sceIDC` differs from
+the reference only in branch-target address text (a cosmetic
+disassembly artifact of the function sitting at a different absolute
+offset in the two objects -- every instruction word is bit-identical,
+same class as eeloadfile.o's `jal`-target false positives) and
+`iInvalidDCache` likewise (its one `j`'s target address text differs,
+encoding identical); `SyncDCache`/`InvalidDCache` carry a small, real
+register-allocation residual (reference writes the initial `mfc0
+$s0,$12` result straight into the callee-saved `$s0` it needs to
+survive the call; our code routes it through `$v1` first) -- tried
+bundling the read+mask into one atomic asm block (see below), which
+fixed an analogous case for the tag read but made *this* one worse (28
+ins instead of 30, extra reshuffling), so reverted and accepted as a
+documented residual after the honest attempt, per this tree's usual
+bar.  Net: 2/6 functions fully EXACT, the other 4 either cosmetic-only
+or a small accepted residual -- comparable in quality to eeloadfile.o's
+landing.
+
+Findings:
+- **A genuine COP0-read scheduling hazard, and how to avoid it.**
+  Reading `TagLo` (`mfc0 %0,$28`) immediately followed by a dependent
+  use (`and`) in separate C statements makes gcc insert a spurious
+  extra `nop` the reference does not have, *unless* something
+  independent is available to fill the gap (which is exactly what
+  happens for the *other* mfc0 in this file, `Status`/$12, where the
+  next statement is unrelated and naturally fills the slot -- so the
+  hazard is real, not a `_fs_taglo`-specific artifact).  Fixed by
+  bundling the read and the mask into one `.set noreorder` /
+  `.set reorder`-wrapped asm block (`_fs_tagaddr()`), which took
+  `_sceSDC`/`_sceIDC` from 42/40 and 42/40 instructions to a fully
+  EXACT 40/40 and a cosmetic-only 40/40.  The same bundling trick made
+  `SyncDCache`'s analogous `Status` read *worse* (see above) -- it is a
+  targeted fix for a specific observed gap, not a general-purpose one
+  to reach for by default.
+- **A per-address-iteration trailing `sync` easy to miss.**  Each of
+  the loop's 64 iterations ends with one more unconditional `sync`
+  after both ways' conditional writeback/invalidate blocks, before the
+  index increments by 64 -- distinct from the `sync` that opens each
+  way's tag load.  Missing it didn't change the instruction count
+  dramatically but did turn two plain `bnez`+`nop` branch pairs into
+  `bnezl` with the loop increment hoisted into the (now-conditional)
+  delay slot, since without a real trailing instruction to fall
+  through to, gcc's scheduler found it profitable to speculate the
+  increment past both branches -- a good example of a *missing*
+  instruction manifesting as *extra*, differently-shaped code
+  elsewhere, not just a same-shape gap.
+- **`SyncDCache`/`InvalidDCache` needed a `FREESCE_SKY_STUBS` branch
+  that the initial reconstruction didn't have.**  The inlined
+  DIntr/EIntr-shaped bracket issues a real `ei` on the taken path,
+  which `EnableInt.c` already documents as unsafe on the SKY
+  simulator (spurious interrupt into the fake monitor ROM, observed to
+  re-run `main()`).  Added SKY-stub bodies for all four public
+  functions (no-ops, matching `2.4-forward/SyncDCache.c`'s older
+  "flush everything or nothing" simplification's spirit but now
+  correctly scoped to SKY only, since hardware gets the real per-line
+  walk) and guarded the real implementation and its two static helpers
+  under `#else`, avoiding an unused-static warning on the SKY build.
+- **Superseded, not merely added to, klib.c.**  1.0's klib.o already
+  has `SyncDCache`/`iSyncDCache` as plain raw-syscall slots (101/-105)
+  -- real logic and `InvalidDCache`/`iInvalidDCache` don't exist until
+  2.0's cache.o.  Landing cache.o as an *additional* KERNLFUNCS member
+  would have collided on those two names, so klib.c's two syscall-slot
+  bodies (both branches: SKY no-op and hardware `_fs_sc2`) were
+  deleted and its header comment/count updated (130 names shipped from
+  klib.c -> 128; the "13 names have a 2.4-forward sibling" list -> 7,
+  since SyncDCache/iSyncDCache moved from "later-SDK sibling parked
+  elsewhere" to "actually shipped, from cache.c" instead).  This is the
+  same shape of change as eeloadfile.o replacing eeloadelf.c, just at
+  symbol grain instead of whole-file grain.
+- **The old `2.4-forward/SyncDCache.c`/`iSyncDCache.c` simplification
+  is now superseded by real knowledge, not just deferred.**  Those two
+  files deliberately flushed the *whole* D-cache via `FlushCache(0)`
+  instead of walking the range, with a comment explaining the two-way
+  walk "is not worth guessing at" without a reference object.  This
+  session had the real DTL-S12010 object in hand, so cache.c
+  implements the actual walk instead of carrying the simplification
+  forward -- those two 2.4-forward files are now purely historical
+  (their SDK vintage was never confirmed as 2.0 specifically, unlike
+  everything landed this session, which is byte-diffed against
+  DTL-S12010 directly).
+
+`make libs` builds `libkernl.a` and `libkernl_sky.a` clean, `cache.o`
+resolving to exactly one definition of each of its four public names
+(checked with `ee-nm`, no duplicate with klib.o).  Zero warnings on
+all three toolchains (990721 parity compiler, freesce's own installed
+ee-gcc, ps2dev's `mips64r5900el-ps2-elf-gcc` 15.2.0 with `-Wall`, both
+hardware and `-DFREESCE_SKY_STUBS` builds of cache.c).

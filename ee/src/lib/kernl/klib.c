@@ -12,18 +12,24 @@
  * future use"), not "InitMainThread" -- read off klib.o's own symbol
  * table, not assumed from a later SDK's naming.
  *
- * This is the shipped implementation for all 130 names -- 29 formerly
- * separate per-function files (SetHeap, print, Deci2Call, GetThreadId,
- * the sema/AddIntcHandler/GsIMR/sceSif* family, ...) were byte-
- * identical to 1.0 and got absorbed here.  13 more names in this file
- * (EnableIntc, DisableIntc, EnableDmac, DisableDmac, SyncDCache,
- * iFlushCache, iSyncDCache, iWakeupThread, FlushCache) have a sibling
- * in ../2.4-forward/ with genuinely different, later-SDK behaviour
- * (DIntr()/EIntr()-wrapped, real cache/thread logic, or a renumbered
- * syscall) -- that directory is not built and not in VPATH, so this
- * file's plain 1.0 syscall is what actually ships for those names
- * today.  See issues.txt for the full breakdown and ../2.4-forward/
- * README.md for why those sources are worth keeping around.
+ * This is the shipped implementation for 128 of 1.0's 130 names -- 29
+ * formerly separate per-function files (SetHeap, print, Deci2Call,
+ * GetThreadId, the sema/AddIntcHandler/GsIMR/sceSif* family, ...) were
+ * byte-identical to 1.0 and got absorbed here.  SyncDCache/iSyncDCache
+ * are the other 2: 1.0's klib.o has them as plain raw-syscall slots
+ * (101/-105) too, but freesce ships cache.c's real 2.0-vintage
+ * implementations for those two names instead (see cache.c, and
+ * LIBKERNL-PLAN.md's Milestone 1.5 status table) -- this file no
+ * longer defines them, in either branch below, to avoid a duplicate
+ * symbol.  7 more names in this file (EnableIntc, DisableIntc,
+ * EnableDmac, DisableDmac, iFlushCache, iWakeupThread, FlushCache)
+ * have a sibling in ../2.4-forward/ with genuinely different,
+ * later-SDK behaviour (DIntr()/EIntr()-wrapped, real thread logic, or
+ * a renumbered syscall) -- that directory is not built and not in
+ * VPATH, so this file's plain 1.0 syscall is what actually ships for
+ * those names today.  See issues.txt for the full breakdown and
+ * ../2.4-forward/README.md for why those sources are worth keeping
+ * around.
  *
  * Signatures: 57 of 130 come straight from eekernel.h, ~13 more from
  * the existing per-function files above.  The rest -- almost entirely
@@ -759,12 +765,6 @@ FlushCache(int mode)
 	(void)mode;
 }
 
-void
-SyncDCache(void *start, void *end)
-{
-	(void)start; (void)end;
-}
-
 int
 CpuConfig(int mode)
 {
@@ -783,12 +783,6 @@ void
 iFlushCache(int mode)
 {
 	(void)mode;
-}
-
-void
-iSyncDCache(void *start, void *end)
-{
-	(void)start; (void)end;
 }
 
 int
@@ -1568,12 +1562,6 @@ FlushCache(int mode)
 	_fs_sc1(100, (int)mode);
 }
 
-void
-SyncDCache(void *start, void *end)
-{
-	_fs_sc2(101, (int)start, (int)end);
-}
-
 int
 CpuConfig(int mode)
 {
@@ -1590,12 +1578,6 @@ void
 iFlushCache(int mode)
 {
 	_fs_sc1(-104, (int)mode);
-}
-
-void
-iSyncDCache(void *start, void *end)
-{
-	_fs_sc2(-105, (int)start, (int)end);
 }
 
 int

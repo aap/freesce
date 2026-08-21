@@ -1,0 +1,173 @@
+/* cache.c -- 2.0 EE-side D-cache range operations (libkernl member
+ * cache.o).  Brand new at 2.0: 1.0's klib.o has SyncDCache/iSyncDCache
+ * as plain raw-syscall table entries (see klib.c) and no
+ * InvalidDCache/iInvalidDCache at all.  This member supersedes those
+ * two 1.0 syscall slots with real logic and adds the two new names.
+ *
+ * All four public entry points share one static two-way cache walk
+ * (_sceSDC for Sync == writeback, _sceIDC for Invalid), which for each
+ * of the D-cache's 64 index * 2 way lines: loads the line's tag
+ * (`cache 0x10,<way>(index)`, Index Load Tag), reconstructs the
+ * physical address it currently caches (TagLo & 0xfffff000, plus the
+ * index), and if that address falls in [lo,hi], performs the
+ * writeback (`cache 0x14,...`) or invalidate (`cache 0x16,...`) op on
+ * just that line -- never a full cache flush.  SyncDCache/
+ * InvalidDCache additionally bracket the walk with a DIntr/EIntr-
+ * shaped critical section (fully inlined, not a call -- cache.o has
+ * no external relocations at all, confirmed from the reference's
+ * .rel.text: the only two targets are its own _sceSDC/_sceIDC), and
+ * round the caller's [start,end) down to 64-byte (one cache line)
+ * boundaries before the walk. The i-variants skip the critical
+ * section (already atomic in interrupt context) and tail-call
+ * straight into the walk.
+ *
+ * Reversed from DTL-S12010 libkernl.a(cache.o); built with
+ * 2.9-ee-990721 (make kernl-check).
+ */
+#include "libkernl.h"
+#include "eekernel.h"
+
+#ifdef FREESCE_SKY_STUBS
+
+/* The simulator has no cache to walk (see FlushCache.c) and `ei' raises
+ * a spurious interrupt there (see EnableInt.c) -- skip the DIntr/EIntr-
+ * shaped bracket and the walk entirely, same as the other SKY stubs. */
+
+void SyncDCache(void *start, void *end)
+{
+	(void)start; (void)end;
+}
+
+void iSyncDCache(void *start, void *end)
+{
+	(void)start; (void)end;
+}
+
+void InvalidDCache(void *start, void *end)
+{
+	(void)start; (void)end;
+}
+
+void iInvalidDCache(void *start, void *end)
+{
+	(void)start; (void)end;
+}
+
+#else
+
+static __inline__ unsigned int
+_fs_tagaddr(unsigned int mask)
+{
+	unsigned int v;
+	__asm__ volatile(".set noreorder\n\tmfc0 %0, $28\n\tand %0, %0, %1\n\t.set reorder"
+			 : "=&r"(v) : "r"(mask));
+	return v;
+}
+
+static void
+_sceSDC(unsigned int lo, unsigned int hi)
+{
+	int a2;
+
+	for (a2 = 0; a2 < 4096; a2 += 64) {
+		unsigned int tag;
+
+		__asm__ volatile("sync" ::: "memory");
+		__asm__ volatile("cache 0x10, 0(%0)" :: "r"(a2) : "memory");
+		__asm__ volatile("sync" ::: "memory");
+		tag = _fs_tagaddr(0xfffff000) + a2;
+		if (tag >= lo && tag <= hi) {
+			__asm__ volatile("sync" ::: "memory");
+			__asm__ volatile("cache 0x14, 0(%0)" :: "r"(a2) : "memory");
+			__asm__ volatile("sync" ::: "memory");
+		}
+
+		__asm__ volatile("sync" ::: "memory");
+		__asm__ volatile("cache 0x10, 1(%0)" :: "r"(a2) : "memory");
+		__asm__ volatile("sync" ::: "memory");
+		tag = _fs_tagaddr(0xfffff000) + a2;
+		if (tag >= lo && tag <= hi) {
+			__asm__ volatile("sync" ::: "memory");
+			__asm__ volatile("cache 0x14, 1(%0)" :: "r"(a2) : "memory");
+			__asm__ volatile("sync" ::: "memory");
+		}
+		__asm__ volatile("sync" ::: "memory");
+	}
+}
+
+static void
+_sceIDC(unsigned int lo, unsigned int hi)
+{
+	int a2;
+
+	for (a2 = 0; a2 < 4096; a2 += 64) {
+		unsigned int tag;
+
+		__asm__ volatile("sync" ::: "memory");
+		__asm__ volatile("cache 0x10, 0(%0)" :: "r"(a2) : "memory");
+		__asm__ volatile("sync" ::: "memory");
+		tag = _fs_tagaddr(0xfffff000) + a2;
+		if (tag >= lo && tag <= hi) {
+			__asm__ volatile("sync" ::: "memory");
+			__asm__ volatile("cache 0x16, 0(%0)" :: "r"(a2) : "memory");
+			__asm__ volatile("sync" ::: "memory");
+		}
+
+		__asm__ volatile("sync" ::: "memory");
+		__asm__ volatile("cache 0x10, 1(%0)" :: "r"(a2) : "memory");
+		__asm__ volatile("sync" ::: "memory");
+		tag = _fs_tagaddr(0xfffff000) + a2;
+		if (tag >= lo && tag <= hi) {
+			__asm__ volatile("sync" ::: "memory");
+			__asm__ volatile("cache 0x16, 1(%0)" :: "r"(a2) : "memory");
+			__asm__ volatile("sync" ::: "memory");
+		}
+		__asm__ volatile("sync" ::: "memory");
+	}
+}
+
+void
+SyncDCache(void *start, void *end)
+{
+	unsigned int flag;
+
+	flag = _fs_eie();
+	if (flag) {
+		do {
+			__asm__ volatile("di\n\tsync.p" ::: "memory");
+		} while (_fs_eie());
+	}
+	_sceSDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
+	if (flag)
+		__asm__ volatile("ei" ::: "memory");
+}
+
+void
+iSyncDCache(void *start, void *end)
+{
+	_sceSDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
+}
+
+void
+InvalidDCache(void *start, void *end)
+{
+	unsigned int flag;
+
+	flag = _fs_eie();
+	if (flag) {
+		do {
+			__asm__ volatile("di\n\tsync.p" ::: "memory");
+		} while (_fs_eie());
+	}
+	_sceIDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
+	if (flag)
+		__asm__ volatile("ei" ::: "memory");
+}
+
+void
+iInvalidDCache(void *start, void *end)
+{
+	_sceIDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
+}
+
+#endif /* FREESCE_SKY_STUBS */
