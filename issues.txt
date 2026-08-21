@@ -1437,3 +1437,144 @@ robustness gaps in the verification tooling, not yet fixed.
     own count moved from 113/114 to 112/113 exact, expected and
     correct since RFU107 no longer exists on freesce's side to compare
     against 1.0's reference copy of it).
+
+#31 tlbfunc.o + tlbtrap.o RECONSTRUCTED for SDK 2.0: ninth and tenth
+    Milestone 1.5 members, and the last two brand-new (no 1.0
+    equivalent) members other than the already-empty iopinfo.o.
+    tlbtrap.o's FILE symbol reads "tlbtrap.s" in the real object --
+    unlike every other member so far, this one is genuinely hand-
+    written assembly, not C, confirmed before writing a line of it.
+    tlbtrap.o: three privileged exception-vector bodies sharing one
+    29-register + HI/LO/HI1/LO1/SA + EPC save area (`hstack'/`EEREG',
+    16 named `EER00'..`EERRA' slots at .bss+0x1000, preceded by an
+    unexplained 4KB gap with no symbol in the reference at all --
+    presumably reserved for something outside this compilation unit,
+    most likely the real hardware exception-vector page itself given
+    this member's whole purpose, reproduced as an unused `.space').
+    kTLBException (the TLB-refill vector body SetTLBHandler installs
+    at cause 1/2/3) saves everything, self-redirects its own saved EPC
+    to `xlaunch' -- a tiny (32B) relocatable stub, correctly typed
+    OBJECT not FUNC in the reference (excluded from memberdiff.py's
+    FUNC-only bounds check, so it silently gets diffed as PART of
+    kTLBException's own 0-0x140 span rather than scored separately) --
+    and `eret's to it.  Because `eret' clears Status.EXL, xlaunch runs
+    in ordinary call context (a real stack, built from the tail of the
+    same save area) and can `jal' the user's kTLBRefillHandler as a
+    plain function; when that returns, xlaunch issues `syscall -84',
+    which (via tlbfunc.o's InitTLBFunctions installing slot 84) reaches
+    kExitTLBHandler -- the real "return from exception" body, restoring
+    every saved register/HI/LO/SA/EPC and doing the final `eret' back
+    to the ORIGINAL interrupted PC.  kDebugException is the same
+    prologue but self-redirects to a LOCAL label a few instructions
+    further down (not a separate stub) and dispatches through
+    kDebugHandler[] (16 slots, indexed by `(Cause>>2)&0x1f', tlbfunc.o
+    data) instead of one fixed handler; a `break 0xfffff' right after
+    the dispatch call is the safety net for a debug handler that
+    shouldn't return.  One real, confirmed-from-the-object behavioural
+    difference from kTLBException: kDebugException never saves its EPC
+    to `EEEPC' at all -- it has no `kExitTLBHandler'-style resume path,
+    so there is nothing to restore later.  Landed 3/3 functions fully
+    EXACT (kTLBException, kExitTLBHandler, kDebugException) plus
+    xlaunch verified byte-for-byte via kTLBException's own bounds, and
+    .bss (4652B) EXACT -- a clean, first-session landing once one wrong
+    guess (an unconditional EEEPC save mirrored from kTLBException,
+    costing kDebugException 2 spurious instructions) was found and
+    removed by diffing.
+    tlbfunc.o: two tiers, exactly like klib.o's raw-syscall table but
+    newly split into its own member.  The public entries (PutTLBEntry/
+    SetTLBEntry/GetTLBEntry/ProbeTLBEntry/ExpandScratchPad and their
+    i-variants, except ExpandScratchPad which has none) are plain
+    4-instruction raw syscalls, 85-89 and their negatives.  The
+    k-prefixed static bodies are what those syscalls actually dispatch
+    to -- confirmed only reachable via InitTLBFunctions' own
+    {syscall-number, handler} install table (6 entries incl. 84 =
+    tlbtrap.o's kExitTLBHandler), each installed through a further raw
+    "SetSyscall" syscall, 116.  kPutTLBEntry's validation (EntryHi's
+    top byte) rejects exactly the seven values {0x00,0x10,0x20,0x30,
+    0x50,0x60,0x70} -- every fixed 16MB-aligned hardware/kernel window
+    SCE reserves -- and accepts everything else, including 0x40 and
+    every non-round top byte; 0x70 is exactly kExpandScratchPad's own
+    fixed EntryHi (0x70004000), so PutTLBEntry (the general "map some
+    memory somewhere" entry) may not be used to shadow scratchpad's
+    window.  Confirmed directly from the object's branch table (a
+    classic gcc sparse-switch binary-decision-tree lowering -- pivot
+    0x30, the median of the 7 sorted values), not guessed; reproducing
+    the exact SAME decision-tree SHAPE from a plain `switch' proved to
+    be a rabbit hole not worth chasing further once the behaviour
+    (accept/reject set) was independently confirmed correct -- accepted
+    as a structural residual (44/46 ins) after an honest attempt with
+    several case-orderings, the same bar this tree applies to sifcmd.o's
+    _sceSifCmdIntrHdlr and others.  kExpandScratchPad(addr) is the
+    biggest body: 4K-aligns and range-checks addr, probes for an
+    existing entry at the fixed EntryHi (0x70004000), then either
+    allocates a new WIRED TLB slot (bumping the Wired boundary),
+    updates/writes the existing one, or -- when addr==0 on an existing
+    entry -- tears it down (Wired--, EntryHi set to a per-index unique
+    sentinel derived from `0xe0010000 + ((idx-1)<<13)' so two
+    invalidated entries never alias, EntryLo0/1 zeroed) and returns
+    0 without falling into the write path.  Landed EXACT: setup (the
+    syscall-116 installer, 4/4), all 9 raw public wrappers (4/4 each).
+    Near-exact (matching the reference's instruction count or within a
+    couple, register/branch-shape residuals only, same accepted class
+    documented throughout this tree): kSetTLBEntry (18/18),
+    kProbeTLBEntry (20/20), kExpandScratchPad (74/76), DumpTLB (38/38,
+    one $s2/$s3 register swap tried-and-reverted after it broke
+    .rodata's byte-exactness for no shape improvement), kGetTLBEntry
+    (18 ins vs the reference's 20 -- gcc found a smaller equivalent
+    encoding for the same guard by reusing a branch delay slot the
+    reference's own compile didn't).  `.data' (120B: kTLBRefillHandler
+    + a 4B alignment gap + kDebugHandler[16] + the install table) and
+    `.rodata' (112B: DumpTLB's two format strings) both EXACT.
+    Two real, non-cosmetic findings along the way:
+    (1) An unbundled `mfc0' whose result is immediately used by the
+    very next (compiler-generated) instruction picks up a spurious
+    extra nop under this compiler -- the same lever cache.c's
+    `_fs_tagaddr()' already established for a COP0 *read*, confirmed
+    here to extend to a COP0 *write* group too: five back-to-back
+    `mtc0's to independent registers each grew a spurious nop apiece
+    (kSetTLBEntry: 24 ins instead of 18) until wrapped as ONE
+    `.set noreorder' / `.set reorder' block; the same fix recovered
+    kPutTLBEntry/kExpandScratchPad's write sequences and, combined with
+    a `"=m"' memory-output form for reads immediately stored to an out
+    pointer, kGetTLBEntry/kProbeTLBEntry's read-back sequences too.
+    (2) A genuine 990721 MISCOMPILE, not a cosmetic residual, caught by
+    inspecting SetDebugHandler's disassembly rather than trusting the
+    instruction-count ratio alone: the compiler sank `old =
+    kDebugHandler[cause]' into only the `(cause-1) < 3' branch (where
+    it precedes a store to the same slot) and silently DROPPED it from
+    the `else' branch entirely, returning uninitialized `$s0' for every
+    cause in [4,13] on a build that otherwise reported a plausible-
+    looking 0.79 ratio -- the reference's own object loads it
+    unconditionally before the branch, as the source says.  Fixed with
+    a `__asm__ volatile("" ::: "memory")' compiler barrier immediately
+    after the load, which forces it back above the branch (30/34 ins
+    afterward, i.e. actually SHORTER than the buggy 34-ins version,
+    since duplicating the load's compensating copy into the second
+    branch is exactly what the reference does NOT need to do once the
+    load isn't sunk into just the first).  Worth remembering: a
+    plausible ratio is not proof of correctness -- this one would have
+    shipped a real bug if the disassembly hadn't been read past the
+    diff tool's own summary line.
+    `_fs_sc5' added to libkernl.h (the 5-arg raw-syscall wrapper
+    SetTLBEntry/GetTLBEntry need -- confirmed the EABI's 5th integer
+    arg lands in $8, same register `thread.o' and others already use
+    for a function's 5th C parameter, just not yet needed for a raw
+    syscall trampoline before this member).  `SetVTLBRefillHandler'/
+    `SetVCommonHandler' -- real functions klib.c has implemented since
+    the 1.0 milestone landed, but which no header had ever declared
+    (nothing needed them until now) -- added to eekernel.h, along with
+    the whole new TLB-entry/DumpTLB/SetTLBHandler/InitTLBFunctions
+    section.  `make libs' builds both archives clean, `ee-nm' confirms
+    every one of tlbfunc.o's 19 + tlbtrap.o's 4 names resolves to
+    exactly one definition each, no new undefined symbols beyond the
+    expected set, zero new warnings on the parity compiler and
+    freesce's own installed toolchain.  No SKY-specific branch needed
+    for tlbtrap.o itself (SetTLBHandler/SetDebugHandler's own SKY stubs
+    never reference these vectors at all, so nothing on the SKY side
+    calls into it -- it still needs a `sky_tlbtrap.o' build rule to
+    satisfy libkernl_sky.a's uniform per-member archive list, added as
+    the tree's first `.s'-sourced KERNLFUNCS member).  No regressions
+    in any other member's memberdiff.py score (re-ran the full
+    kernl-check suite; the only failure is kprintf.o's own pre-existing
+    16B .rodata gap, confirmed via `git stash' to predate this
+    session).

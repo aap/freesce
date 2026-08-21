@@ -104,6 +104,26 @@ _fs_sc4(int num, int a, int b, int c, int d)
 	return rv;
 }
 
+/* 5-arg flavour: the EABI this SDK targets (e_flags "eabi64") passes
+ * up to 8 integer args in registers, $8.. picking up where the o32-
+ * shaped $4-$7 leave off -- confirmed from tlbfunc.o's kSetTLBEntry/
+ * kGetTLBEntry, whose 5th C parameter arrives in $8. */
+static __inline__ int
+_fs_sc5(int num, int a, int b, int c, int d, int e)
+{
+	register int n  __asm__("$3") = num;
+	register int r4 __asm__("$4") = a;
+	register int r5 __asm__("$5") = b;
+	register int r6 __asm__("$6") = c;
+	register int r7 __asm__("$7") = d;
+	register int r8 __asm__("$8") = e;
+	register int rv __asm__("$2");
+	__asm__ volatile("syscall" : "=r"(rv)
+			 : "r"(n), "r"(r4), "r"(r5), "r"(r6), "r"(r7), "r"(r8)
+			 : "memory");
+	return rv;
+}
+
 /* 64-bit flavours: the EE's registers are 64 bits wide, so a uint64_t is
  * one register like everything else. */
 static __inline__ uint64_t

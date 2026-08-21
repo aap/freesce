@@ -345,7 +345,8 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              EndOfHeap _iWakeupThread \
              intr thread sceSifStopDma \
              deci2 tty padstub eeloadfile klibinfo20 cache iopheap \
-             filestub glue iopreset klib sifcmd sifrpc kprintf
+             filestub glue iopreset tlbfunc tlbtrap \
+             klib sifcmd sifrpc kprintf
 
 # 42 of klib.o's 130 names used to be separate per-function files here.
 # 29 were byte-identical 1.0 syscalls, absorbed into klib.c (deleted:
@@ -378,6 +379,15 @@ KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
 
 $(LIBDIR)/sky_%.o: %.c | $(LIBDIR)
 	$(CC) $(CFLAGS) -DFREESCE_SKY_STUBS -c $< -o $@
+
+# tlbtrap.s is the only .s-sourced KERNLFUNCS member: no FREESCE_SKY_
+# STUBS branch (it has no C preprocessor conditionals at all), built
+# identically for both archives -- SetTLBHandler/SetDebugHandler's own
+# SKY stubs (see tlbfunc.c) never reference these vectors, so nothing
+# on the SKY side actually calls into this object, but it still needs
+# to exist to satisfy libkernl_sky.a's uniform per-member build rule.
+$(LIBDIR)/sky_%.o: %.s | $(LIBDIR)
+	$(CC) $(ASFLAGS) -DFREESCE_SKY_STUBS -c $< -o $@
 
 
 $(LIBDIR)/libkernl.a: $(KERNLOBJS)
@@ -528,6 +538,8 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF20)/intr.o ee/src/lib/kernl/intr.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/thread.o ee/src/lib/kernl/thread.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/iopreset.o ee/src/lib/kernl/iopreset.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/tlbfunc.o ee/src/lib/kernl/tlbfunc.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/tlbtrap.o ee/src/lib/kernl/tlbtrap.s -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include

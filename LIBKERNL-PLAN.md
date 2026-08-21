@@ -8,7 +8,7 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  10 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  12 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -40,9 +40,24 @@ method, decisions.  Update as members land.
   IOP reset primitive, a direct SIF-DMA "reset packet" transmission
   bypassing `sceSifSendCmd` entirely; `sceSifRebootIop`/`SyncIop`/
   `IsAliveIop` are thin wrappers/bit-tests over it and the same
-  `SIF_SMFLG` register other members already poll).  The other 7 (4
-  carryovers that still need a full rebuild at 2.0's shape + 2 new
-  members + 1 empty placeholder) are NOT started.  Detail: "STATUS
+  `SIF_SMFLG` register other members already poll), and `tlbfunc.o` +
+  `tlbtrap.o` (landed 2026-08-21, ninth and tenth, the last two brand-
+  new members other than the empty `iopinfo.o`: `tlbtrap.o` turned out
+  to be genuine hand-written assembly, not C — SCE's own object's own
+  FILE symbol reads "tlbtrap.s" — three privileged exception-vector
+  bodies (`kTLBException`/`kExitTLBHandler`/`kDebugException`) sharing
+  one register-save area, `kTLBException` escaping its restricted
+  exception context via a self-`eret` redirect into a small
+  relocatable stub, `xlaunch`, that calls the user's
+  `kTLBRefillHandler` in ordinary function-call context; `tlbfunc.o`
+  is the usual raw-syscall-table split (`PutTLBEntry`/`SetTLBEntry`/
+  `GetTLBEntry`/`ProbeTLBEntry`/`ExpandScratchPad` + i-variants, all
+  4-instruction stubs) over real privileged COP0 TLB-write bodies only
+  reachable via a syscall-vector install table, plus `SetTLBHandler`/
+  `SetDebugHandler`/`DumpTLB`.  Caught one genuine 990721 miscompile
+  along the way, not just a cosmetic residual — see issues.txt #31).
+  The other 5 (4 carryovers that still need a full rebuild at 2.0's
+  shape + 1 empty placeholder) are NOT started.  Detail: "STATUS
   TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
@@ -51,7 +66,7 @@ method, decisions.  Update as members land.
   SyncDCache/iSyncDCache syscall slots, minus the 12 Intc/Dmac/Alarm
   names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
   supersede, *and* minus its old RFU107 slot, now `sceSifStopDma.c`)
-  plus ten 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
+  plus twelve 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
   `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`),
   `cache.o` (new at 2.0, no 1.0 file to replace), `filestub.o`
   (rebuilt in place, absorbing 1.0's `eestub.o` -- now retired --
@@ -60,6 +75,8 @@ method, decisions.  Update as members land.
   real logic), `iopreset.o` (also new at 2.0, absorbing klib.o's
   `RFU107` slot as `sceSifStopDma.c` and adding one new function,
   `sceSifExitRpc`, directly into the still-1.0-vintage `sifrpc.c`),
+  `tlbfunc.o`/`tlbtrap.o` (both new at 2.0, no 1.0 file to replace —
+  TLB entry manipulation and the TLB-refill/debug exception vectors),
   and `iopheap.o`/`deci2.o`/`tty.o`/`glue.o` (all four rebuilt in
   place, same member name both vintages). This is
   safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
@@ -174,8 +191,8 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | iopheap.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — see "Milestone 1.5 iopheap.o RESULTS" below | 2.0 |
 | intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | **LANDED 2026-08-21** — 6/12 byte-exact (all six i-variants), see "Milestone 1.5 intr.o + thread.o RESULTS" below | 2.0 |
 | thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | **LANDED 2026-08-21** — 2/4 byte-exact, see "Milestone 1.5 intr.o + thread.o RESULTS" below | 2.0 |
-| tlbfunc.o   | NEW — TLB entry manipulation + ExpandScratchPad + SetDebugHandler | not started | n/a |
-| tlbtrap.o   | NEW — kDebugException/kExitTLBHandler/kTLBException/xlaunch (TLB exception vectors) | not started | n/a |
+| tlbfunc.o   | NEW — TLB entry manipulation + ExpandScratchPad + SetDebugHandler | **LANDED 2026-08-21** — 11/19 byte-exact, see "Milestone 1.5 tlbfunc.o + tlbtrap.o RESULTS" below | 2.0 |
+| tlbtrap.o   | NEW — kDebugException/kExitTLBHandler/kTLBException/xlaunch (TLB exception vectors) | **LANDED 2026-08-21** — 3/3 byte-exact, see "Milestone 1.5 tlbfunc.o + tlbtrap.o RESULTS" below | 2.0 |
 | iopreset.o  | NEW — rewrite (not rename) of eestub's IOP-facing half: sceSifRebootIop/ResetIop/SyncIop/IsAliveIop | **LANDED 2026-08-21** — 2/4 byte-exact, see "Milestone 1.5 iopreset.o RESULTS" below | 2.0 |
 | iopinfo.o   | NEW but genuinely EMPTY compilation unit (0-byte .text/.data/.bss, archive placeholder) | **not needed** — nothing to reconstruct | n/a |
 | eestub.o    | GONE at 2.0 (sim-backend stub folded into filestub's grown `sce*` family) | n/a — retired concept, not a task | **retired 2026-08-21** (`git rm`, recoverable from history) now that filestub.o's own `sce*` family covers everything it provided |
@@ -267,15 +284,33 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          the still-1.0-vintage sifrpc.c (needed for sceSifRebootIop,
          and the only clean way to reach sifrpc.c's own file-static
          _sceSifInitCheck flag) -- DONE 2026-08-21, 2/4 byte-exact,
-         see "Milestone 1.5 iopreset.o RESULTS" below.  Current per-
-         member status for all 17 real 2.0 members: "STATUS TABLE —
-         SDK 2.0 / Milestone 1.5" above.  The other 7 members stay out
-         of scope for now; 1.0-vintage klib/kprintf/sifcmd/sifrpc
-         (klib.c now missing 15 more names than its 1.0 landing, see
-         its own table row) mix fine with 2.0-vintage eeloadfile.o/
-         cache.o/iopheap.o/deci2.o/tty.o/glue.o/filestub.o/intr.o/
-         thread.o/iopreset.o since the SIF RPC ABI didn't change
-         between 1.0 and 2.0.
+         see "Milestone 1.5 iopreset.o RESULTS" below.  Ninth and
+         tenth members, same session: tlbfunc.o and tlbtrap.o -- the
+         last two brand-new (no 1.0 equivalent) members besides the
+         empty iopinfo.o placeholder.  tlbtrap.o turned out to be
+         genuine hand-written assembly (confirmed from its own FILE
+         symbol, "tlbtrap.s", before writing anything): three
+         privileged exception-vector bodies sharing one register-save
+         area, kTLBException escaping its restricted exception context
+         via a self-eret redirect into a small relocatable stub
+         (xlaunch) that calls the installed kTLBRefillHandler in
+         ordinary call context.  tlbfunc.o is the usual raw-syscall-
+         table split over real privileged COP0 TLB-write bodies, plus
+         SetTLBHandler/SetDebugHandler/DumpTLB/InitTLBFunctions --
+         DONE 2026-08-21, 3/3 and 11/19 byte-exact respectively (both
+         .data/.rodata/.bss sections EXACT), catching one genuine
+         990721 miscompile (not just a cosmetic residual) along the
+         way -- see "Milestone 1.5 tlbfunc.o + tlbtrap.o RESULTS" below
+         and issues.txt #31.  Current per-member status for all 17
+         real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone 1.5"
+         above.  The other 5 members (4 carryovers + the empty
+         iopinfo.o placeholder) stay out of scope for now; 1.0-vintage
+         klib/kprintf/sifcmd/sifrpc (klib.c now missing 15 more names
+         than its 1.0 landing, see its own table row) mix fine with
+         2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
+         glue.o/filestub.o/intr.o/thread.o/iopreset.o/tlbfunc.o/
+         tlbtrap.o since the SIF RPC ABI didn't change between 1.0 and
+         2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -1382,3 +1417,223 @@ other member's `memberdiff.py` score (re-ran the full `kernl-check`
 suite; `klib.o`'s own count moved from 113/114 to 112/113 exact,
 expected and correct since `RFU107` no longer exists on freesce's side
 to compare against 1.0's reference copy of it).
+
+## Milestone 1.5 tlbfunc.o + tlbtrap.o RESULTS (landed 2026-08-21)
+
+Ninth and tenth members landed this session, and the last two
+brand-new (no 1.0 equivalent) members other than the already-empty
+`iopinfo.o` placeholder.  Picked together because `tlbtrap.o`'s
+exception-vector bodies and `tlbfunc.o`'s `InitTLBFunctions` install
+table directly reference each other (`kTLBRefillHandler`/
+`kDebugHandler` are `tlbfunc.o` data `tlbtrap.o` reads; `kTLBException`/
+`kDebugException`/`kExitTLBHandler` are `tlbtrap.o` code `tlbfunc.o`
+calls or installs) — the same "land the pair together" reasoning
+`intr.o`+`thread.o` used earlier in this milestone.
+
+### tlbtrap.o: genuinely hand-written assembly, not C
+
+Confirmed *before* writing a line of it, not assumed: `ee-readelf -s`
+on the reference shows its FILE symbol as `tlbtrap.s`, where every
+other member landed so far reads `*.c`.  `ee/src/lib/kernl/tlbtrap.s`,
+built through the same `%.s` Makefile rule `ASFLAGS` already provides
+(`-x assembler-with-cpp`), matching `crt0.s`'s house style (`.set
+noat`/`.set noreorder`, numeric register names, explicit delay-slot
+placement, `.ent`/`.end`).
+
+Three privileged exception-vector bodies share one register-save area
+in `.bss` (`hstack`/`EEREG`/`EER00`, three names for the same address,
+0x1000 into the section — preceded by an unexplained 4096-byte gap
+with no symbol referencing it anywhere in the reference at all,
+reproduced as an unused `.space` since nothing in this compilation
+unit explains what it holds; most likely the real hardware exception-
+vector page itself, given this member's whole purpose):
+
+- `kTLBException` (the TLB-refill vector body `SetTLBHandler` installs
+  at cause 1/2/3, tlbfunc.o's `SetVTLBRefillHandler` calls): saves all
+  29 general registers (`sq`, skipping `$0`/`k0`/`k1`) plus HI/LO/
+  HI1/LO1/SA and the interrupted EPC, then rewrites its *own* saved
+  EPC to point at `xlaunch` and `eret`s to it.  Because `eret` clears
+  Status.EXL, execution resumes at `xlaunch` in *ordinary* call
+  context — a real stack, built from the tail of the same save area —
+  so `xlaunch` can `jal` the user's `kTLBRefillHandler` as a plain C
+  call.  `xlaunch` itself is a tiny (32-byte) relocatable stub,
+  correctly typed `OBJECT` not `FUNC` in the reference (`.type
+  xlaunch, @object`, no `.ent`/`.end`) — a real, deliberate distinction
+  confirmed from the symbol table, not cosmetic: `memberdiff.py`'s
+  `symtable()` only collects `FUNC` symbols for its per-function bounds
+  check, so `xlaunch` is silently *included* in `kTLBException`'s own
+  0x000–0x140 span rather than scored as a separate function, and
+  still came back fully **EXACT** as part of that span.  When the
+  user's handler returns, `xlaunch` issues `syscall -84`; syscall 84 is
+  installed (via `InitTLBFunctions`, see below) as `kExitTLBHandler`,
+  which restores every saved register/HI/LO/SA/EPC and does the real
+  final `eret` back to the *original* interrupted PC.
+- `kExitTLBHandler`: the real "return from TLB exception" body,
+  reachable only through that `syscall -84`.  Reverses
+  `kTLBException`'s save exactly.
+- `kDebugException`: the same save prologue, but self-redirects to a
+  *local* label a few instructions further down (not a separate
+  stub like `xlaunch`) and dispatches through `kDebugHandler[]`
+  (tlbfunc.o data, 16 slots, indexed by `(Cause & 0x7c)` i.e.
+  `(Cause>>2)&0x1f`) instead of one fixed handler — `SetDebugHandler`
+  can register a different function per debug cause.  A `break
+  0xfffff` right after the dispatch `jalr` is the safety net for a
+  handler that shouldn't return (real debug/breakpoint handlers drop
+  into a monitor, they don't come back).  **One real, confirmed-from-
+  the-object behavioural difference from `kTLBException`: it never
+  saves its EPC to `EEEPC` at all.**  There is no `kExitTLBHandler`-
+  style resume path for a debug exception in this object, so there is
+  nothing to restore later — the first draft mirrored
+  `kTLBException`'s unconditional EEEPC save here too (a plausible
+  guess before diffing) and cost exactly 2 spurious instructions,
+  found and removed via `memberdiff.py`.
+
+Landed **3/3 functions fully EXACT** (`kTLBException`, `kExitTLBHandler`,
+`kDebugException`) and `.bss` (4652B) **EXACT** — a clean landing after
+one wrong guess (the EEEPC save above) was found and fixed by diffing,
+no further residuals of any kind.
+
+### tlbfunc.o: raw-syscall table + kernel-mode COP0 bodies
+
+`ee/src/lib/kernl/tlbfunc.c`.  Two tiers, matching klib.o's own
+raw-syscall-table shape but newly split into its own member:
+
+- **Public entries** (`PutTLBEntry`/`SetTLBEntry`/`GetTLBEntry`/
+  `ProbeTLBEntry`/`ExpandScratchPad`, plus i-variants for the first
+  four — `ExpandScratchPad` has none) are plain 4-instruction raw
+  syscalls, 85–89 and their negatives, exactly like klib.o's other
+  syscall-table entries.  All 9 landed **EXACT** first try.
+- **Kernel-mode bodies** (`kPutTLBEntry`/`kSetTLBEntry`/
+  `kGetTLBEntry`/`kProbeTLBEntry`/`kExpandScratchPad`, all `static`):
+  real privileged COP0 TLB read/write code (`mtc0`/`mfc0` to
+  Index/EntryHi/EntryLo0/EntryLo1/PageMask/Wired, `tlbr`/`tlbwi`/
+  `tlbwr`/`tlbp`).  Confirmed only reachable via `InitTLBFunctions`'
+  own `{syscall-number, handler}` install table (6 entries: 84 =
+  `kExitTLBHandler` from tlbtrap.o, 85–89 = the five bodies above),
+  each installed through a further raw "SetSyscall" syscall, 116, via
+  the `static void setup(int, void *)` helper — landed **EXACT**
+  (4/4) on its own.
+
+`kPutTLBEntry`'s validation (tested against `EntryHi`'s top byte, i.e.
+which fixed 16MB-aligned region the caller is trying to map into)
+rejects exactly the seven values `{0x00,0x10,0x20,0x30,0x50,0x60,0x70}`
+and accepts everything else, including `0x40` and every non-round top
+byte — confirmed directly from the object's branch table (a classic
+gcc sparse-switch binary-decision-tree lowering, pivoting on `0x30`,
+the median of the 7 sorted values), not guessed.  `0x70` is not a
+coincidence: it's exactly `kExpandScratchPad`'s own fixed `EntryHi`
+(`0x70004000`) — `PutTLBEntry` is the general "map some memory
+somewhere" entry, and it may not be used to shadow scratchpad's (or
+the other six reserved) window.  Reproducing the *exact same*
+decision-tree shape from a plain C `switch` proved to be a rabbit hole
+not worth chasing once the accept/reject *behaviour* was independently
+confirmed correct against the object — several case orderings were
+tried honestly, none converged, so it's accepted as a structural
+residual (44/46 ins) at the same bar this tree already applies to
+sifcmd.o's `_sceSifCmdIntrHdlr` and others.
+
+`kExpandScratchPad(addr)` is the biggest body: 4K-aligns and range-
+checks `addr` (must be ≤ ~1MB), probes for an existing entry at the
+fixed `EntryHi` (`0x70004000`) via `kProbeTLBEntry`, then either
+allocates a new **wired** TLB slot (bumping the Wired boundary and
+using the old boundary value as the new entry's index — the classic
+"reserve one more wired entry" idiom), updates/rewrites the existing
+one, or — when `addr==0` on an already-existing entry — tears it down:
+`Wired--`, `EntryHi` set to a per-index unique sentinel
+(`0xe0010000 + ((idx-1)<<13)`) so two invalidated entries never alias
+each other or valid kernel space, `EntryLo0`/`EntryLo1` zeroed, and
+returns 0 without falling into the write path at all.  Landed at
+74/76 instructions (ratio 0.71) — register-allocation/branch-shape
+residuals only, same class documented throughout this tree.
+
+Near-exact landings, all in the same accepted register/branch-shape
+residual class (matching or within a couple of the reference's own
+instruction count): `kSetTLBEntry` (18/18), `kProbeTLBEntry` (20/20),
+`DumpTLB` (38/38 — one `$s2`/`$s3` register swap for its two format-
+string pointers was tried-and-reverted after an attempted fix broke
+`.rodata`'s byte-exactness for no shape improvement), `kGetTLBEntry`
+(18 ins vs the reference's 20 — this compiler found a *smaller*
+equivalent encoding for the same guard, reusing a branch delay slot
+the reference's own compile didn't).  `.data` (120B: `kTLBRefillHandler`
++ a 4-byte alignment gap + `kDebugHandler[16]` + the 48-byte install
+table) and `.rodata` (112B: `DumpTLB`'s two format strings) both
+**EXACT**.
+
+### Two real findings, not cosmetic residuals
+
+1. **An unbundled `mfc0` whose result is immediately consumed by the
+   very next (compiler-generated) instruction picks up a spurious
+   extra `nop`.**  The same lever `cache.c`'s `_fs_tagaddr()` already
+   established for a COP0 *read* extends to a COP0 *write group* too:
+   five back-to-back `mtc0`s to independent registers each grew a
+   spurious `nop` apiece as separate `asm volatile` statements
+   (`kSetTLBEntry`: 24 ins instead of 18) until bundled into ONE
+   `.set noreorder` / `.set reorder` block.  The same fix recovered
+   `kPutTLBEntry`'s and `kExpandScratchPad`'s write sequences; combined
+   with an `"=m"` memory-output form for reads immediately stored
+   through an output pointer (rather than `"=r"` into a register the
+   compiler then stores separately), it also recovered
+   `kGetTLBEntry`'s/`kProbeTLBEntry`'s read-back sequences.  Applying
+   the *identical* bundling to a lone guard-clause `mfc0` (nothing to
+   bundle it *with*, just wrapped by itself) also suppressed its
+   spurious `nop` in several places — a cheaper, more general form of
+   the same lever than first realized when `cache.c` found it.
+2. **A genuine 990721 MISCOMPILE, caught only by reading the
+   disassembly past `memberdiff.py`'s own ratio summary.**
+   `SetDebugHandler`'s first draft read `old = kDebugHandler[cause]`
+   unconditionally, exactly matching the reference's source-level
+   intent and its own object (which loads it once, straight-line,
+   before the branch).  The compiler instead sank that load into only
+   the `(cause-1) < 3` arm (where it precedes a store to the same
+   slot) and silently *dropped it* from the `else` arm entirely — every
+   call with `cause` in `[4,13]` returned uninitialized `$s0` as the
+   "old handler" value, a real bug, on a build that otherwise reported
+   a plausible-looking 0.79 ratio (34/34 instructions, most of them
+   matching).  Neither an explicit local pointer (`&kDebugHandler[cause]`
+   instead of direct indexing) nor reordering fixed it; a
+   `__asm__ volatile("" ::: "memory")` compiler barrier immediately
+   after the load did — it forces the load back above the branch,
+   landing at 30/34 instructions afterward (genuinely *shorter* than
+   the buggy 34-instruction version, since duplicating a compensating
+   load into the second branch — which is what a correct compiler
+   would have to do to keep the sunk-load optimization — is exactly
+   what the reference's own straight-line-load shape avoids needing).
+   Worth remembering for the rest of this tree: a plausible
+   instruction-count ratio is not proof of correctness by itself: this
+   one would have shipped a real, silent bug if the disassembly hadn't
+   been read past memberdiff.py's own summary line.
+
+### Header/infrastructure additions
+
+- `_fs_sc5` added to `libkernl.h` (the 5-arg raw-syscall wrapper
+  `SetTLBEntry`/`GetTLBEntry` need) — confirmed the EABI's 5th integer
+  argument lands in `$8`, the same register other members already use
+  for a function's 5th C *parameter*, just not yet needed for a raw
+  *syscall trampoline* before this member.
+- `SetVTLBRefillHandler`/`SetVCommonHandler` — real functions `klib.c`
+  has implemented since the 1.0 milestone landed (`_fs_sc2(13, ...)`/
+  `_fs_sc2(14, ...)`), but which no SDK header had ever declared
+  (nothing needed them until now) — added to `eekernel.h`, alongside
+  the whole new TLB-entry/`DumpTLB`/`SetTLBHandler`/
+  `InitTLBFunctions` declaration section.
+- `$(LIBDIR)/sky_%.o: %.s` added to the Makefile: `tlbtrap.s` is the
+  tree's first `.s`-sourced `KERNLFUNCS` member, and the existing
+  `sky_%.o: %.c` pattern rule doesn't cover it.  No `FREESCE_SKY_STUBS`
+  branch needed *inside* `tlbtrap.s` itself (it has no C preprocessor
+  conditionals at all, and `SetTLBHandler`/`SetDebugHandler`'s own SKY
+  stubs in `tlbfunc.c` never reference these vectors, so nothing on
+  the SKY side actually calls into `tlbtrap.o`) — it still needs a
+  `sky_tlbtrap.o` build product to satisfy `libkernl_sky.a`'s uniform
+  per-member archive list.
+
+`make libs` builds both `libkernl.a` and `libkernl_sky.a` clean;
+`ee-nm` confirms every one of `tlbfunc.o`'s 19 names and `tlbtrap.o`'s
+4 resolve to exactly one definition each, no new undefined symbols
+beyond the expected set.  Zero new warnings on the parity compiler
+(990721) and freesce's own installed `ee-gcc` (`SetVTLBRefillHandler`/
+`SetVCommonHandler`'s missing declarations were the only warnings
+seen, fixed by the `eekernel.h` addition above).  No regressions in
+any other member's `memberdiff.py` score (re-ran the full
+`kernl-check` suite; the only failure is `kprintf.o`'s own pre-existing
+16-byte `.rodata` gap, confirmed via `git stash` to predate this
+session, not a regression from this work).

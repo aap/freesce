@@ -292,6 +292,12 @@ int iReferSemaStatus(int sid, struct SemaParam *info);
  *  Interrupt handlers						      *
  * ------------------------------------------------------------------ */
 
+/* Raw exception-vector installers klib.c implements (syscalls 13/14)
+ * but no SDK header previously declared; tlbfunc.c's SetTLBHandler/
+ * SetDebugHandler are their only in-tree callers. */
+int SetVTLBRefillHandler(int cause, void (*handler)(void));
+int SetVCommonHandler(int cause, void (*handler)(void));
+
 int EnableIntc(int intc);
 int iEnableIntc(int intc);
 int DisableIntc(int intc);
@@ -316,6 +322,32 @@ int QueryIntrContext(void);
 void *SetDebugHandler(int cause,
 		      void (*h)(uint32_t, uint32_t, uint32_t, uint32_t,
 				uint32_t, uint128_t *));
+
+/* ------------------------------------------------------------------ *
+ *  TLB entries -- NEW at 2.0 (tlbfunc.o); no 1.0 equivalent	      *
+ * ------------------------------------------------------------------ */
+
+int PutTLBEntry(uint32_t pagemask, uint32_t entryhi,
+		uint32_t entrylo0, uint32_t entrylo1);
+int iPutTLBEntry(uint32_t pagemask, uint32_t entryhi,
+		 uint32_t entrylo0, uint32_t entrylo1);
+int SetTLBEntry(int index, uint32_t pagemask, uint32_t entryhi,
+		uint32_t entrylo0, uint32_t entrylo1);
+int iSetTLBEntry(int index, uint32_t pagemask, uint32_t entryhi,
+		 uint32_t entrylo0, uint32_t entrylo1);
+int GetTLBEntry(int index, uint32_t *pagemask, uint32_t *entryhi,
+		uint32_t *entrylo0, uint32_t *entrylo1);
+int iGetTLBEntry(int index, uint32_t *pagemask, uint32_t *entryhi,
+		 uint32_t *entrylo0, uint32_t *entrylo1);
+int ProbeTLBEntry(uint32_t entryhi, uint32_t *pagemask,
+		  uint32_t *entrylo0, uint32_t *entrylo1);
+int iProbeTLBEntry(uint32_t entryhi, uint32_t *pagemask,
+		   uint32_t *entrylo0, uint32_t *entrylo1);
+
+void DumpTLB(void);
+
+void (*SetTLBHandler(void (*handler)(void)))(void);
+void InitTLBFunctions(void);
 
 /* ------------------------------------------------------------------ *
  *  Alarms and timers						      *
