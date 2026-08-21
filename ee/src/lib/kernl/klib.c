@@ -12,11 +12,12 @@
  * future use"), not "InitMainThread" -- read off klib.o's own symbol
  * table, not assumed from a later SDK's naming.
  *
- * This is the shipped implementation for 114 of 1.0's 130 names -- 29
+ * This is the shipped implementation for 113 of 1.0's 130 names -- 29
  * formerly separate per-function files (SetHeap, print, Deci2Call,
  * GetThreadId, the sema/AddIntcHandler/GsIMR/sceSif* family, ...) were
- * byte-identical to 1.0 and got absorbed here.  16 more are the raw
- * syscall slots freesce's own 2.0-vintage members now supersede with
+ * byte-identical to 1.0 and got absorbed here.  17 more (16 + 1, see
+ * below) are the raw syscall slots freesce's own 2.0-vintage members
+ * now supersede with
  * real logic under their public (non-underscore) name: SyncDCache/
  * iSyncDCache moved to cache.c (Milestone 1.5); EnableIntc/DisableIntc/
  * EnableDmac/DisableDmac/SetAlarm/ReleaseAlarm and their six i-variants
@@ -29,7 +30,11 @@
  * defines any of those 16 names, in either branch below, to avoid a
  * duplicate symbol -- their raw (underscore-prefixed) slots are still
  * shipped, just as their own separate KERNLFUNCS members now (see
- * LIBKERNL-PLAN.md's Milestone 1.5 status table).  2 more names in
+ * LIBKERNL-PLAN.md's Milestone 1.5 status table).  One more name,
+ * slot 107 (1.0's still-unnamed RFU107), is 2.0's sceSifStopDma -- a
+ * plain raw syscall with no DIntr/EIntr wrapper needed, so it has no
+ * underscore-prefixed sibling; it moved whole to its own tiny member,
+ * sceSifStopDma.c.  2 more names in
  * this file (iFlushCache, FlushCache) have a sibling in ../2.4-forward/
  * with genuinely different, later-SDK behaviour (a renumbered syscall)
  * -- that directory is not built and not in VPATH, so this file's
@@ -697,13 +702,6 @@ int
 iCpuConfig(int mode)
 {
 	(void)mode;
-	return 0;
-}
-
-int
-RFU107(int a0, int a1, int a2, int a3)
-{
-	(void)a0; (void)a1; (void)a2; (void)a3;
 	return 0;
 }
 
@@ -1408,12 +1406,6 @@ int
 iCpuConfig(int mode)
 {
 	return _fs_sc1(-106, (int)mode);
-}
-
-int
-RFU107(int a0, int a1, int a2, int a3)
-{
-	return _fs_sc4(107, (int)a0, (int)a1, (int)a2, (int)a3);
 }
 
 int

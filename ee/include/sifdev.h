@@ -325,6 +325,8 @@ typedef struct {
     void *reserve;                  /* system use */
 } sceSifRebootNotifyData;
 
+extern int sceSifResetIop(const char *arg, int mode);
+extern int sceSifIsAliveIop(void);
 extern int sceSifRebootIop(const char *img);
 extern int sceSifSyncIop(void);
 

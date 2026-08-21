@@ -260,6 +260,19 @@ sceSifInitRpc(uint32_t mode)
 		;
 }
 
+/* NEW at 2.0 -- 1.0's sifrpc.o has no sceSifExitRpc at all (confirmed:
+ * absent from its symbol table).  Added here rather than as a separate
+ * shim (unlike klibinfo20.c's __ps2_klibinfo__) because it genuinely
+ * needs this file's own _sceSifInitCheck flag, which iopreset.c's
+ * sceSifRebootIop calls this to reset before triggering a reboot; no
+ * other function in this file changes shape or byte-parity score. */
+void
+sceSifExitRpc(void)
+{
+	sceSifExitCmd();
+	_sceSifInitCheck = 0;
+}
+
 /* ------------------------------------------------------------------ *
  * command handlers -- registered on sceSifInitCmd's DMAC5 interrupt
  * dispatch, run in interrupt context

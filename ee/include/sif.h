@@ -91,6 +91,7 @@ extern unsigned int sceSifSetDma(sceSifDmaData *sdd, int len);
 extern unsigned int isceSifSetDma(sceSifDmaData *sdd, int len);
 extern int sceSifDmaStat(unsigned int id);
 extern int isceSifDmaStat(unsigned int id);
+extern int sceSifStopDma(int id);
 
 /* Not declared by the SDK's sif.h, but exported by its libkernl and called
  * by its own sifcmd/sifrpc: the accessors for the four SIF hardware

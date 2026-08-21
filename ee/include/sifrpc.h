@@ -82,6 +82,7 @@ typedef struct _sif_queue_data {
 #define SIF_RPCE_CSEMA      3       /* fail to get sema                     */
 
 void sceSifInitRpc(uint32_t mode);
+void sceSifExitRpc(void);
 
 int  sceSifBindRpc(sceSifClientData *, uint32_t, uint32_t);
 int  sceSifCallRpc(sceSifClientData *, uint32_t, uint32_t, void *, int,

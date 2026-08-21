@@ -343,9 +343,9 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              AddIntcHandler2 AddDmacHandler2 \
              iGsPutIMR SetVSyncFlag \
              EndOfHeap _iWakeupThread \
-             intr thread \
+             intr thread sceSifStopDma \
              deci2 tty padstub eeloadfile klibinfo20 cache iopheap \
-             filestub glue klib sifcmd sifrpc kprintf
+             filestub glue iopreset klib sifcmd sifrpc kprintf
 
 # 42 of klib.o's 130 names used to be separate per-function files here.
 # 29 were byte-identical 1.0 syscalls, absorbed into klib.c (deleted:
@@ -363,11 +363,15 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
 # iWakeupThread (2 more) to thread.c -- both brand-new Milestone 1.5
 # members, whose raw underscore-prefixed syscall slots are now their
 # own tiny KERNLFUNCS members too (_EnableIntc.c etc.) rather than
-# living inside klib.c.  Only iFlushCache/FlushCache (2 names) still
-# have genuinely different, later-SDK behaviour (a differently-numbered
-# syscall) and stay parked in ee/src/lib/kernl/2.4-forward/ -- not
-# built, not in VPATH, kept as reference for the 2.4 diff-forward
-# milestone.  See that directory's README.md and issues.txt #18.
+# living inside klib.c.  One more, slot 107 (1.0's still-unnamed
+# RFU107), is 2.0's sceSifStopDma -- a plain raw syscall with no
+# DIntr/EIntr wrapper needed, so it moved whole to its own tiny member
+# (sceSifStopDma.c) rather than an underscore-prefixed pair.  Only
+# iFlushCache/FlushCache (2 names) still have genuinely different,
+# later-SDK behaviour (a differently-numbered syscall) and stay parked
+# in ee/src/lib/kernl/2.4-forward/ -- not built, not in VPATH, kept as
+# reference for the 2.4 diff-forward milestone.  See that directory's
+# README.md and issues.txt #18.
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
@@ -523,6 +527,7 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF20)/glue.o ee/src/lib/kernl/glue.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/intr.o ee/src/lib/kernl/intr.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/thread.o ee/src/lib/kernl/thread.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/iopreset.o ee/src/lib/kernl/iopreset.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include

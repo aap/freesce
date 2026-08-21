@@ -8,7 +8,7 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  9 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  10 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -35,29 +35,38 @@ method, decisions.  Update as members land.
   wrappers), and `thread.o` (landed 2026-08-21, seventh, brand new:
   `InitThread` lazily creates a dedicated helper thread that
   `iWakeupThread`/`iRotateThreadReadyQueue` -- also moved out of
-  klib.o -- defer real thread-context work to).  The other 8 (2
-  carryovers that still need a full rebuild at 2.0's shape + 5 new
+  klib.o -- defer real thread-context work to), and `iopreset.o`
+  (landed 2026-08-21, eighth, brand new: `sceSifResetIop` is the real
+  IOP reset primitive, a direct SIF-DMA "reset packet" transmission
+  bypassing `sceSifSendCmd` entirely; `sceSifRebootIop`/`SyncIop`/
+  `IsAliveIop` are thin wrappers/bit-tests over it and the same
+  `SIF_SMFLG` register other members already poll).  The other 7 (4
+  carryovers that still need a full rebuild at 2.0's shape + 2 new
   members + 1 empty placeholder) are NOT started.  Detail: "STATUS
   TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
   build from 1.0-vintage klib/kprintf/sifcmd/sifrpc (all still the
   members LANDED under the 1.0 milestone, klib.c now minus its old
-  SyncDCache/iSyncDCache syscall slots *and* minus the 12 Intc/Dmac/
-  Alarm names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
-  supersede) plus nine 2.0-vintage members: `eeloadfile.o` (replacing
-  1.0's `eeloadelf.o`, plus its link-completeness shim
-  `klibinfo20.c`), `cache.o` (new at 2.0, no 1.0 file to replace),
-  `filestub.o` (rebuilt in place, absorbing 1.0's `eestub.o` -- now
-  retired -- along the way), `intr.o`/`thread.o` (both new at 2.0, no
-  1.0 file to replace, each superseding a slice of klib.o's raw
-  syscall table with real logic), and `iopheap.o`/`deci2.o`/`tty.o`/
-  `glue.o` (all four rebuilt in place, same member name both
-  vintages). This is safe because the SIF RPC ABI didn't change
-  between 1.0 and 2.0 — see the mix column in the 2.0 status table
-  for exactly which vintage each currently-built member is.
+  SyncDCache/iSyncDCache syscall slots, minus the 12 Intc/Dmac/Alarm
+  names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
+  supersede, *and* minus its old RFU107 slot, now `sceSifStopDma.c`)
+  plus ten 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
+  `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`),
+  `cache.o` (new at 2.0, no 1.0 file to replace), `filestub.o`
+  (rebuilt in place, absorbing 1.0's `eestub.o` -- now retired --
+  along the way), `intr.o`/`thread.o` (both new at 2.0, no 1.0 file to
+  replace, each superseding a slice of klib.o's raw syscall table with
+  real logic), `iopreset.o` (also new at 2.0, absorbing klib.o's
+  `RFU107` slot as `sceSifStopDma.c` and adding one new function,
+  `sceSifExitRpc`, directly into the still-1.0-vintage `sifrpc.c`),
+  and `iopheap.o`/`deci2.o`/`tty.o`/`glue.o` (all four rebuilt in
+  place, same member name both vintages). This is
+  safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
+  see the mix column in the 2.0 status table for exactly which
+  vintage each currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 10 remaining 2.0 members if 2.0-specific byte-parity becomes
+  of the 7 remaining 2.0 members if 2.0-specific byte-parity becomes
   a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
 
@@ -66,9 +75,20 @@ method, decisions.  Update as members land.
 Target = SDK 1.0's libkernl.a (DTL-S12000, libs dated Sep 3 1999,
 /u/aap/lib/ps2/DTL-S12000/sce/ee/lib/libkernl.a; extracted to
 /u/aap/fun/toolps2/libdev-ref/kernl10/).  12 members, the ROOT of the
-lineage: 2.4 (22 members) is the first diff-forward milestone, 3.0.3
-(30 members) the delta pass after that.  10 of 2.4's members are
-byte-identical to 3.0.3's, so the forward pass reuses work heavily.
+lineage: 2.0 (17 members) is Milestone 1.5, 2.4 (22 members) the first
+big diff-forward milestone, 3.0.3 (30 members) the delta pass after
+that.  10 of 2.4's members are byte-identical to 3.0.3's, so the
+forward pass reuses work heavily.
+
+CAVEAT (from uyjulian via aap, 2026-08-21): **1.0 is a PRE-RELEASE** —
+the first proper release was 1.3.4, which has not leaked.  1.0 remains
+the earliest available binary anchor (the root of the lineage) so the
+strategy is unchanged, but its unfinished edges (fs_*-only filestub,
+sce* stubs in eestub.o, the one-fd driver-table bug, no separate
+thread/intr/cache members) are pre-release artifacts, not a design
+language the later milestones inherit.  The v1.10 crt0 (Oct 1999) and
+2.0's wholesale rebuild (0/9 carryovers byte-identical) bracket the
+1.3.x gap: 2.0 is the first RELEASE-grade libkernl we have.
 
 ## Toolchain (SOLVED 2026-08-16)
 
@@ -143,7 +163,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 |-------------|------------------------------------|----------------|------------|
 | eeloadfile.o | renamed+grown from eeloadelf.o (1->7 fns) | **LANDED 2026-08-21** — see "Milestone 1.5 eeloadfile.o RESULTS" below | 2.0 |
 | cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | **LANDED 2026-08-21** — see "Milestone 1.5 cache.o RESULTS" below | 2.0 |
-| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (real diff is much bigger than the intr.o/thread.o split alone: 2.0 also adds AddDmacHandler2/AddIntcHandler2/Enable-DisableDmacHandler/EnableIntcHandler/EndOfHeap/ExecOSD/ExecPS2/GetGsHParam/GetGsVParam/GetOsdConfigParam(2)/LoadExecPS2/SetGsHParam/SetGsVParam/SetOsdConfigParam(2)/SetPgifHandler/SetVSyncFlag/iGsGetIMR/iGsPutIMR/isceSifDmaStat/sceSifStopDma and drops ChangeThreadStack/Exec/ForceRead/ForceWrite/Load/SetHeap -- full diff confirmed via `ee-nm` against both real objects, not yet fully scoped as its own task) | not started (full member) — but 14 of its raw syscall names (the 12 Intc/Dmac/Alarm names + iRotateThreadReadyQueue/iWakeupThread) are already superseded piecemeal by intr.o/thread.o, see those RESULTS sections | 1.0 minus SyncDCache/iSyncDCache (cache.o) minus the 14 intr.o/thread.o names (114 of 130 names now shipped from klib.c) |
+| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (real diff is much bigger than the intr.o/thread.o/iopreset.o splits alone: 2.0 also adds AddDmacHandler2/AddIntcHandler2/Enable-DisableDmacHandler/EnableIntcHandler/EndOfHeap/ExecOSD/ExecPS2/GetGsHParam/GetGsVParam/GetOsdConfigParam(2)/LoadExecPS2/SetGsHParam/SetGsVParam/SetOsdConfigParam(2)/SetPgifHandler/SetVSyncFlag/iGsGetIMR/iGsPutIMR/isceSifDmaStat and drops ChangeThreadStack/Exec/ForceRead/ForceWrite/Load/SetHeap -- full diff confirmed via `ee-nm` against both real objects, not yet fully scoped as its own task) | not started (full member) — but 15 of its raw syscall names (the 12 Intc/Dmac/Alarm names, iRotateThreadReadyQueue/iWakeupThread, and RFU107/sceSifStopDma) are already superseded piecemeal by intr.o/thread.o/iopreset.o, see those RESULTS sections | 1.0 minus SyncDCache/iSyncDCache (cache.o) minus the 14 intr.o/thread.o names minus RFU107/sceSifStopDma (iopreset.o's sceSifStopDma.c) (113 of 130 names now shipped from klib.c) |
 | glue.o      | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 13/17 byte-exact, see "Milestone 1.5 glue.o RESULTS" below | 2.0 |
 | deci2.o     | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 10/10 byte-exact, see "Milestone 1.5 deci2.o RESULTS" below | 2.0 |
 | tty.o       | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 3/7 byte-exact, see "Milestone 1.5 tty.o RESULTS" below | 2.0 |
@@ -156,7 +176,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | **LANDED 2026-08-21** — 2/4 byte-exact, see "Milestone 1.5 intr.o + thread.o RESULTS" below | 2.0 |
 | tlbfunc.o   | NEW — TLB entry manipulation + ExpandScratchPad + SetDebugHandler | not started | n/a |
 | tlbtrap.o   | NEW — kDebugException/kExitTLBHandler/kTLBException/xlaunch (TLB exception vectors) | not started | n/a |
-| iopreset.o  | NEW — rewrite (not rename) of eestub's IOP-facing half: sceSifRebootIop/ResetIop/SyncIop/IsAliveIop | not started | n/a |
+| iopreset.o  | NEW — rewrite (not rename) of eestub's IOP-facing half: sceSifRebootIop/ResetIop/SyncIop/IsAliveIop | **LANDED 2026-08-21** — 2/4 byte-exact, see "Milestone 1.5 iopreset.o RESULTS" below | 2.0 |
 | iopinfo.o   | NEW but genuinely EMPTY compilation unit (0-byte .text/.data/.bss, archive placeholder) | **not needed** — nothing to reconstruct | n/a |
 | eestub.o    | GONE at 2.0 (sim-backend stub folded into filestub's grown `sce*` family) | n/a — retired concept, not a task | **retired 2026-08-21** (`git rm`, recoverable from history) now that filestub.o's own `sce*` family covers everything it provided |
 | padstub.o   | GONE at 2.0 (pad-backend stub, no replacement identified yet) | n/a — retired concept, not a task | 1.0 (still shipped) |
@@ -234,14 +254,28 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          created helper thread) and adds InitThread, a genuinely new
          public entry point -- DONE 2026-08-21, 6/12 and 2/4 byte-exact
          respectively, see "Milestone 1.5 intr.o + thread.o RESULTS"
-         below.  Current per-member status for all 17 real 2.0
-         members: "STATUS TABLE — SDK 2.0 / Milestone 1.5" above.  The
-         other 8 members stay out of scope for now; 1.0-vintage klib/
-         kprintf/sifcmd/sifrpc (klib.c now missing 14 more names than
-         its 1.0 landing, see its own table row) mix fine with
-         2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
-         glue.o/filestub.o/intr.o/thread.o since the SIF RPC ABI didn't
-         change between 1.0 and 2.0.
+         below.  Eighth member, same session: iopreset.o -- brand new
+         at 2.0 like intr.o/thread.o, and the smallest of the three
+         still-unstarted new members (tlbfunc.o/tlbtrap.o/iopreset.o)
+         at pick time.  sceSifResetIop is the real primitive (a direct
+         SIF-DMA "reset packet" transmission, bypassing sceSifSendCmd
+         entirely); sceSifRebootIop/SyncIop/IsAliveIop are thin
+         wrappers/bit-tests over it and SIF_SMFLG.  Also absorbed
+         klib.o's RFU107 slot as sceSifStopDma.c (a 15th name peeled
+         off klib.o's raw syscall table, on top of intr.o/thread.o's
+         14) and added one new function, sceSifExitRpc, directly into
+         the still-1.0-vintage sifrpc.c (needed for sceSifRebootIop,
+         and the only clean way to reach sifrpc.c's own file-static
+         _sceSifInitCheck flag) -- DONE 2026-08-21, 2/4 byte-exact,
+         see "Milestone 1.5 iopreset.o RESULTS" below.  Current per-
+         member status for all 17 real 2.0 members: "STATUS TABLE —
+         SDK 2.0 / Milestone 1.5" above.  The other 7 members stay out
+         of scope for now; 1.0-vintage klib/kprintf/sifcmd/sifrpc
+         (klib.c now missing 15 more names than its 1.0 landing, see
+         its own table row) mix fine with 2.0-vintage eeloadfile.o/
+         cache.o/iopheap.o/deci2.o/tty.o/glue.o/filestub.o/intr.o/
+         thread.o/iopreset.o since the SIF RPC ABI didn't change
+         between 1.0 and 2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -1207,3 +1241,144 @@ reasoning already applied to `cache.o`'s SKY branch).  No regressions
 in any other member's `memberdiff.py` score (re-ran the full
 `kernl-check` suite, every previously-landed member's exact-function
 count is unchanged).
+
+## Milestone 1.5 iopreset.o RESULTS (landed 2026-08-21)
+
+Eighth 2.0 member landed this session, and the third brand-new member
+(no 1.0 equivalent for any of its four names) -- picked as the
+smallest of the three still-unstarted new members (tlbfunc.o 6548B,
+tlbtrap.o 5788B, iopreset.o 3320B) at pick time.  Disassembled cold, no
+source in any globe branch and no useful ps2sdk cross-reference this
+time: ps2sdk's own IOP reboot mechanism (`ee/iopreboot` + an IOP-side
+`reboot` IRX module) is a completely different, later-era design built
+around loading a real IRX over RPC, not SCE's 2.0-vintage direct SIF-
+DMA "reset packet" -- confirmed by reading ps2sdk's own sources at
+`/u/aap/othersrc/ps2sdk`, not assumed from the name similarity.
+
+`ee/src/lib/kernl/iopreset.c`.  `sceSifResetIop(arg, mode)` is the real
+primitive: builds a 104-byte packet (a 1-byte `size` always 104, 3 pad
+bytes, an always-zero reserved word, a second reserved word "opcode"
+always `0x80000003`, an arg length, the caller's `mode` word, and up
+to 80 bytes of argument string) in a static `.bss` buffer, transmits it
+via `sceSifSetDma` straight to the IOP's registered receive address
+(`sceSifGetReg(SIF_SYSREG_SUBADDR)`) -- confirmed bypassing the
+higher-level `sceSifSendCmd` path entirely, zero relocations to it --
+then writes three more values to tear down handshake state for a
+fresh renegotiation: `sceSifSetReg(SIF_SMFLG, 0x10000)`, `0x20000`,
+then clears sysreg slot `0x80000002` (a third SIF sysreg mirror this
+session couldn't name -- kept as a literal, `sifdev.h`'s existing
+`SIF_SYSREG_SUBADDR`/`MAINADDR` are `0x80000000`/`0x80000001`, this is
+neither) and `SIF_SYSREG_SUBADDR` itself.  `sceSifRebootIop(img)` is a
+thin wrapper: bounds-checks `img`'s length (rejecting anything that
+would push the concatenated `"rom0:UDNL " + img` past its 80-byte
+local buffer with a printed `"too long parameter '%s'"` instead of
+truncating), bounces `sceSifInitRpc(0)`/`sceSifExitRpc()` to reset the
+RPC layer, concatenates the fixed BIOS loader stub name `"rom0:UDNL "`
+(the trailing space, confirmed from `.rodata`, IS the argument
+separator baked into the literal -- not a stray byte) with `img`, and
+calls `sceSifResetIop` on the result.  `sceSifIsAliveIop`/`SyncIop` are
+one-shot bit tests on the same `SIF_SMFLG` register `sifcmd.c`'s own
+handshake and `tty.o`'s verified-disable bracket already read -- bits
+`0x10000` and `0x40000` respectively (both need a `lui` to
+materialize; the first pass over this disassembly misread both as the
+plain integers 1 and 4 before double-checking that `lui` loads its
+immediate into the UPPER 16 bits, not the lower -- caught and
+corrected before landing, worth naming since it would have been a
+completely silent wrong-bit bug otherwise).
+
+Two genuinely new external dependencies surfaced, both resolved the
+same way `eeloadfile.o`'s `__ps2_klibinfo__` was -- reused existing
+infrastructure rather than duplicating it, without disturbing an
+already-landed member's own byte-parity bookkeeping:
+
+1. **`sceSifStopDma` is klib.o's own 1.0-era `RFU107`** (an anonymous
+   4-int-placeholder raw syscall slot, syscall number 107) **getting
+   its real 2.0 name.** Confirmed directly from the DTL-S12010 object:
+   `sceSifStopDma` is a plain 4-instruction raw syscall at slot 107,
+   the same slot 1.0's klib.o already has as `RFU107`.  Moved out of
+   `klib.c` into its own tiny member, `sceSifStopDma.c` -- the same
+   "peel one name off the raw syscall table" move `cache.o`/`intr.o`/
+   `thread.o` already made three times over for `SyncDCache`/
+   `iSyncDCache` and the twelve Intc/Dmac/Alarm/i-variant names, just
+   for a plain syscall with no DIntr/EIntr wrapper needed this time (so
+   no underscore-prefixed sibling, unlike those).  `klib.c`'s own
+   shipped-name count drops from 114 to 113 (130 total minus 17 now
+   superseded, up from 16); its header comment and `KERNLFUNCS` updated
+   accordingly.
+2. **`sceSifExitRpc` does not exist anywhere in 1.0's `sifrpc.o`**
+   (confirmed: absent from its symbol table, alongside `sceSifRemoveRpc`/
+   `RemoveRpcQueue`/`_sceRpcGetFPacket2`, all of which are ALSO new at
+   2.0 but not needed for this member).  Its real body is trivial --
+   `sceSifExitCmd(); _sceSifInitCheck = 0;` -- confirmed from the
+   DTL-S12010 `sifrpc.o` disassembly (2 instructions of real work: one
+   `jal`, one `sw`).  Unlike `klibinfo20.c`'s standalone shim (needed
+   there because `__ps2_klibinfo__` had no natural home that wouldn't
+   disturb `klib.c`'s scoring), `sceSifExitRpc` genuinely needs access
+   to `sifrpc.c`'s own file-`static _sceSifInitCheck` flag, which a
+   separate file cannot reach without either breaking that flag's
+   encapsulation or duplicating state that must stay shared with
+   `sceSifInitRpc`.  Added directly into `sifrpc.c` as one new function
+   instead: safe because `sifrpc.c` is still explicitly "not started"
+   for its own Milestone 1.5 rebuild (ships as 1.0-vintage today, see
+   its own status-table row) and this one addition doesn't collide
+   with or change the shape of any of its already-scored 1.0 functions
+   -- the same reasoning `cache.o` used to justify touching `klib.c`,
+   applied here to an *addition* instead of a *removal*.
+
+**Result:** `sceSifIsAliveIop` and `sceSifSyncIop` land fully **EXACT**
+after one register-allocation-lever fix each, found by the same
+"spell the branch, don't spell the bool" pattern `thread.o`'s
+`InitThread`/`topThread` already established this session: both were
+first written as a boolean `(sceSifGetReg(SIF_SMFLG) & MASK) != 0`
+expression, which this compiler happened to fold into a shift+andi (or
+andi-then-compare) shape instead of the reference's `lui`+`and`+`sltu`;
+rewriting as `if (reg & MASK) return 1; return 0;` recovered the
+reference's exact shape for both, first try.  `sceSifResetIop` hits the
+reference's *exact* instruction count (76/76) with only a register-
+allocation residual: this build promotes the SIF subaddr value into a
+callee-saved `$s2` across the `WriteBackDCache`/`SetDma` calls, where
+the reference keeps it in a plain temporary, `$t3` (tried reordering
+the `sceSifDmaData` field assignments to match the reference's own
+store order exactly -- no effect on the register choice, accepted as a
+residual after the honest attempt, consistent with this tree's usual
+bar).  `sceSifRebootIop` improved substantially across two drafts: the
+first, a simple-counter/array-index version, landed at 58/61
+instructions (ratio 0.27) with the WRONG stack frame size entirely
+(112B vs the reference's 128B); rewriting the length check and both
+copy loops in pointer-increment style -- critically, computing the
+`"rom0:UDNL "` source pointer once, *before* the `sceSifInitRpc`/
+`sceSifExitRpc` calls (so it needs a callee-saved register to survive
+them, exactly matching the reference's own `$s1`) rather than
+re-deriving it fresh afterward -- recovered the reference's *exact*
+frame size (128B, `$s0`/`$s1`/`$ra` saved at the same 80/96/112
+offsets) and improved to 59/61 (ratio 0.40).  The remaining gap there
+is the same register-choice class as `sceSifResetIop`'s, in the
+length-check and copy-loop bodies, confirmed by inspecting the FULL
+aligned instruction diff (a small helper script reusing
+`memberdiff.py`'s own `norm`/`disasm`/`SequenceMatcher` machinery
+without its default 12-line-per-function print cap) rather than
+trusting the truncated default output, which stops well short of where
+the two functions' bodies actually re-converge.
+
+`.rodata` (41B: the `"rom0:UDNL "` and `"too long parameter '%s'\n"`
+strings) and `.bss` (104B: the single `rdata` packet buffer) both
+**EXACT** on the first attempt.  `make libs` builds `libkernl.a`/
+`libkernl_sky.a` clean; `sceSifStopDma`/`sceSifExitRpc`/
+`sceSifResetIop`/`sceSifIsAliveIop`/`sceSifSyncIop`/`sceSifRebootIop`
+each resolve to exactly one `T` definition (checked with `ee-nm`), no
+new undefined symbols beyond the expected set (`sceSifWriteBackDCache`/
+`sceSifSetDma`/`sceSifGetReg`/`sceSifSetReg`/`sceSifInitRpc`/
+`sceSifExitRpc`/`sceTtyInit`/`printf` join the already-present set).
+Zero new warnings on all three toolchains (990721 parity compiler,
+freesce's own installed `ee-gcc`, ps2dev's `mips64r5900el-ps2-elf-gcc`
+15.2.0 with `-Wall`) -- the two pre-existing `noreturn`-function
+warnings in `klib.c` and the pre-existing `kprintf.c` shift warning are
+unrelated and confirmed present before this session's changes too (via
+a `git stash` A/B rebuild).  No SKY-specific branch needed: none of
+these four functions touch `DIntr`/`EIntr` or cache instructions
+directly, the same reasoning `iopheap.o`/`filestub.o` already
+established for ordinary SIF RPC/DMA traffic.  No regressions in any
+other member's `memberdiff.py` score (re-ran the full `kernl-check`
+suite; `klib.o`'s own count moved from 113/114 to 112/113 exact,
+expected and correct since `RFU107` no longer exists on freesce's side
+to compare against 1.0's reference copy of it).

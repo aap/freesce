@@ -1340,3 +1340,100 @@ robustness gaps in the verification tooling, not yet fixed.
     plain no-ops for all five real names, matching EnableInt.c's
     established "a real `ei` on the taken path is unsafe on the SKY
     sim" reasoning already applied to cache.c).
+
+#30 iopreset.o RECONSTRUCTED for SDK 2.0: eighth Milestone 1.5 member,
+    and the smallest of the three still-unstarted brand-new members
+    (tlbfunc.o/tlbtrap.o/iopreset.o) -- picked for that reason.  None
+    of its four names (sceSifResetIop, sceSifIsAliveIop, sceSifSyncIop,
+    sceSifRebootIop) exist anywhere in 1.0's libkernl.a; this is the
+    "rewrite, not rename, of eestub.o's IOP-facing half" the plan
+    already anticipated.
+    sceSifResetIop(arg, mode) is the real primitive: builds a 104-byte
+    packet (a 1-byte size, 3 pad bytes, two reserved words -- the
+    second, "opcode", always 0x80000003 -- an arg length, a mode word,
+    and up to 80 bytes of caller-supplied argument string), transmits
+    it via a direct sceSifSetDma to the IOP's registered receive
+    address (confirmed: zero relocations to the higher-level
+    sceSifSendCmd), then writes three SIF_SMFLG/sysreg values (0x10000,
+    0x20000, then clears sysreg slot 0x80000002 and SIF_SYSREG_SUBADDR)
+    to tear down the handshake state for a fresh renegotiation once the
+    IOP comes back.  sceSifRebootIop(img) is a thin wrapper: validates
+    img's length (rejecting anything that would push the combined
+    "rom0:UDNL " + img past an 80-byte local buffer, printing "too long
+    parameter '%s'" and returning 0 instead of truncating), bounces
+    sceSifInitRpc(0)/sceSifExitRpc() to reset the RPC layer, then
+    concatenates the fixed BIOS loader stub name "rom0:UDNL " (note the
+    trailing space baked into the literal itself, confirmed from
+    .rodata -- it IS the argument separator, not a typo) with img and
+    calls sceSifResetIop on the result.  sceSifIsAliveIop/sceSifSyncIop
+    are one-shot bit tests on the same SIF_SMFLG register sifcmd.c's
+    own handshake and tty.o's verified-disable bracket already read --
+    bits 0x10000 and 0x40000 respectively (both need a `lui' to
+    materialize; the first pass over this disassembly misread both as
+    the small integers 1 and 4 before double-checking with `lui'
+    reads 16 bits into the UPPER half, not lower -- corrected before
+    landing, not after).
+    Two genuinely new external dependencies surfaced along the way,
+    both resolved the same way eeloadfile.o's __ps2_klibinfo__ was:
+    (1) sceSifStopDma is klib.o's own 1.0-era RFU107 (an anonymous
+    4-int placeholder syscall slot) getting its real 2.0 name -- moved
+    out of klib.c into its own tiny member (sceSifStopDma.c), the same
+    "peel one name off the raw syscall table" move cache.o/intr.o/
+    thread.o already made three times over, dropping klib.c's own
+    shipped-name count from 114 to 113 and its "16 more names
+    superseded" tally to 17.  (2) sceSifExitRpc doesn't
+    exist anywhere in 1.0's sifrpc.o at all (confirmed: absent from its
+    symbol table) and needs sifrpc.c's own file-static _sceSifInitCheck
+    flag, so -- unlike klibinfo20.c's standalone shim, which avoided a
+    static-linkage problem this one doesn't have the same way -- it was
+    added directly into sifrpc.c as one new function (sceSifExitCmd();
+    _sceSifInitCheck = 0;) rather than a separate file, since sifrpc.c
+    is still explicitly "not started" for its own Milestone 1.5 rebuild
+    and this one addition doesn't collide with or change any of its
+    already-scored 1.0 functions.
+    Result: sceSifIsAliveIop and sceSifSyncIop landed fully EXACT after
+    one register-allocation fix each -- both were initially written as
+    a boolean `(reg & MASK) != 0` expression, which this compiler
+    happened to fold into a shift+andi/andi-then-compare shape instead
+    of the reference's lui+and+sltu; rewriting as `if (reg & MASK)
+    return 1; return 0;` (the same "spell the branch, don't spell the
+    bool" lever documented for thread.o's InitThread and topThread)
+    recovered the reference's exact shape for both.  sceSifResetIop
+    hits the reference's exact instruction count (76/76) with only a
+    register-allocation residual (the compiler promotes the SIF
+    subaddr value into a callee-saved $s2 across the WriteBackDCache/
+    SetDma calls where the reference keeps it in a plain temporary,
+    $t3 -- tried reordering the sceSifDmaData field assignments to
+    match the reference's own store order exactly, no effect, accepted
+    as residual after the honest attempt).  sceSifRebootIop improved
+    from an initial simple-counter/array-index draft (58 ins, ratio
+    0.27, WRONG frame size: 112B vs the reference's 128B) to a
+    pointer-increment rewrite matching the reference's own idiom
+    exactly -- computing the "rom0:UDNL " pointer once, up front,
+    before the InitRpc/ExitRpc calls (so it needs a callee-saved
+    register to survive them, exactly like the reference's $s1) rather
+    than re-deriving it fresh after -- which recovered the EXACT frame
+    size (128B, $s0/$s1/$ra at the same 80/96/112 offsets) and improved
+    to 59/61 (ratio 0.40); the remaining gap is the same register-
+    choice class in the two length-check/copy loops, not a structural
+    difference (confirmed by inspecting the full aligned diff, not just
+    the first several lines memberdiff.py prints by default).
+    .rodata (41B: the "rom0:UDNL " and "too long parameter '%s'\n"
+    strings) and .bss (104B: the single `rdata' packet buffer) both
+    EXACT on the first attempt.  make libs builds libkernl.a/
+    libkernl_sky.a clean, sceSifStopDma/sceSifExitRpc/sceSifResetIop/
+    sceSifIsAliveIop/sceSifSyncIop/sceSifRebootIop each resolving to
+    exactly one T definition (checked with ee-nm), no new undefined
+    symbols beyond the expected set (sceSifWriteBackDCache/
+    sceSifSetDma/sceSifGetReg/sceSifSetReg/sceSifInitRpc/sceSifExitRpc/
+    sceTtyInit/printf join the already-present set), zero new warnings
+    on all three toolchains (990721 parity compiler, freesce's own
+    installed ee-gcc, ps2dev's mips64r5900el-ps2-elf-gcc 15.2.0 with
+    -Wall), no SKY-specific branch needed (none of these four
+    functions touch DIntr/EIntr or cache instructions directly -- same
+    reasoning iopheap.o/filestub.o already established for ordinary
+    SIF RPC/DMA traffic).  No regressions in any other member's
+    memberdiff.py score (re-ran the full kernl-check suite; klib.o's
+    own count moved from 113/114 to 112/113 exact, expected and
+    correct since RFU107 no longer exists on freesce's side to compare
+    against 1.0's reference copy of it).
