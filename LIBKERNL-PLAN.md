@@ -92,7 +92,19 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          tlbtrap/iopreset/iopinfo/eeloadfile).  ALL 9 carryovers were
          rebuilt at 2.0 (0/9 byte-identical), so this is a real
          reconstruction milestone, not a rename pass.  filestub becomes
-         the 8-fn sce* family; eestub/padstub gone.
+         the 8-fn sce* family; eestub/padstub gone.  TRIGGERED 2026-08-21:
+         librw needs sceSifLoadModule, which doesn't exist at all in 1.0
+         (eeloadelf.o is sceSifLoadElf only) -- 2.0 is also the first
+         line actual shipped games used (1.0/TOOL are pre-launch dev
+         kits), making it a more useful target than the previously
+         planned 2.4 diff-forward.  Minimal first step (not the full
+         17-member milestone): reconstruct eeloadfile.o alone, replacing
+         eeloadelf.c -- see "Milestone 1.5 findings" below for the full
+         member diff and the eeloadfile.o disassembly.  The other 8
+         carryovers + 6 new members stay out of scope for that step;
+         1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/filestub/
+         iopheap mix fine with a 2.0-vintage eeloadfile.o since the SIF
+         RPC ABI didn't change between them.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -154,3 +166,117 @@ Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
 - 2.4: /usr/local/sce_24 (22 members), 10 identical to 3.0.3.
   CAVEAT: mixed tree — 2.4.3 readmes + 2.5-era crt0.s/app.cmd.
 - 3.0.3: /usr/local/sce (30 members).
+
+## Milestone 1.5 findings: SDK 2.0 (recorded 2026-08-21)
+
+Confirmed directly from the real disc (not just SDK-HISTORY.md's summary):
+`ar t /u/aap/lib/ps2/DTL-S12010/sce/ee/lib/libkernl.a` lists exactly the
+17 members above; every member's `e_flags` is `0x20924001` (noreorder,
+5900, eabi64, mips3) — byte-identical to 1.0's, so 990721/991111 both
+still apply, no new toolchain question.
+
+### Member diff, 1.0 (12) -> 2.0 (17)
+
+- **Gone**: `eestub.o`, `padstub.o` (the sim/pad *stub* backends).
+- **Renamed + grown**: `eeloadelf.o` (1 fn: `sceSifLoadElf`, 2148B) ->
+  `eeloadfile.o` (7 fns, 6548B/2196B text: `sceSifLoadElf`,
+  `sceSifLoadElfPart`, `sceSifLoadModule`, `sceSifLoadModuleBuffer`,
+  `sceSifLoadFileReset`, `sceSifGetIopAddr`, `sceSifSetIopAddr`, plus
+  internal statics `_lf_bind`/`_lf_version`/`_sceSifLoadModule`/
+  `_sceSifLoadElfPart`).  NOTE: 2.0's eeloadfile.o is the *small*
+  version -- 2.4's (12-13 T syms, 9600B) additionally has
+  `sceSifLoadStartModule(Buffer)`/`sceSifStopModule`/`UnloadModule`/
+  `SearchModuleBy{Name,Address}`; not needed for the librw goal.
+- **New**: `cache.o` (InvalidDCache/SyncDCache + i-variants),
+  `intr.o` (Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm +
+  i-variants -- pulled out of klib.o's raw syscall table into real
+  functions), `thread.o` (InitThread, iWakeupThread,
+  iRotateThreadReadyQueue), `tlbfunc.o` (TLB entry manipulation +
+  ExpandScratchPad + SetDebugHandler), `tlbtrap.o` (kDebugException/
+  kExitTLBHandler/kTLBException/xlaunch -- the TLB exception vectors),
+  `iopreset.o` (sceSifRebootIop/ResetIop/SyncIop/IsAliveIop -- a
+  rewrite, not a rename, of eestub's IOP-facing half), `iopinfo.o`
+  (989B in the archive but a genuinely EMPTY compilation unit -- 0-byte
+  .text/.data/.bss, only the two compiler marker symbols; `.mdebug`
+  embeds the source filename `iopinfo.c`.  A placeholder member
+  reserving the archive slot for later SDKs, not dead weight to chase;
+  freesce doesn't need an empty member for this milestone at all).
+- **Same name, 0/9 byte-identical** (full rebuild, not a recompile):
+  `klib.o`, `glue.o`, `deci2.o`, `tty.o`, `kprintf.o`, `sifcmd.o`,
+  `sifrpc.o`, `filestub.o`, `iopheap.o`.  `filestub.o` grows to an
+  8-fn `sce*` family (`sceOpen`/`sceClose`/`sceRead`/`sceWrite`/
+  `sceLseek`/`sceIoctl`/`sceFsInit`/`sceFsReset` -- 1.0's `fs_*` core
+  renamed, with the `eestub.o` `sce*` stubs now real implementations).
+
+CAVEAT for klib.o specifically (matters only for a FULL Milestone 1.5,
+not the eeloadfile.o-only step): 2.0's klib.o **drops**
+InitMainThread/InitHeap/InitSys/EnableInt/DIntr/EIntr from its raw
+syscall table entirely.  2.0's crt0 (v1.10, SDK-HISTORY.md) calls
+syscalls 60/61 directly from asm instead of through libkernl wrapper
+functions, and thread.o picks up InitThread/iWakeupThread/
+iRotateThreadReadyQueue.  A real ABI-shape change, irrelevant to
+freesce's own crt0 (which stays 1.0-vintage either way) but a blocker
+if this milestone ever tries to byte-match 2.0's own crt0.s too.
+
+### eeloadfile.o: what sceSifLoadModule actually does
+
+Disassembled directly (no source shipped for this member in any globe
+branch -- library sources only start appearing at 2.0 for OLD/sdr/vu0,
+per SDK-HISTORY.md's shipping timeline).  `sceSifLoadModule` itself is
+trivial -- 5 instructions, pure forwarder:
+
+    sceSifLoadModule(path, arg_len, args):
+        return _sceSifLoadModule(path, arg_len, args, 0);
+
+`_sceSifLoadModule` (the real ~200-instruction body) does:
+1. `_lf_bind()` -- binds the IOP `loadfile.irx` SIF server once (a
+   `-1`-sentinel static, same idiom as eeloadelf.c's `_le_bind`).  Bind
+   failure returns whatever `_lf_bind` itself returned.
+2. `_lf_version()` -- version-checks the bound server; mismatch returns
+   a hardcoded `0xfffefffc` = **-0x10004**.  This is exactly
+   `SCE_EVERSIONMISS` (already `#define`d in freesce's own sifdev.h as
+   `0x10004`, from an earlier session, before this disassembly existed
+   -- another case of freesce's header work anticipating the binary
+   correctly, same pattern as sifrpc.h's `tid` field).  Matches the 2.0
+   readme's documented "sceOpen() version check against loadfile.irx"
+   behavior noted in SDK-HISTORY.md.
+3. `strncpy`s `path` into a 252-byte bss request buffer (capped, NUL
+   forced at the end -- same shape as eeloadelf.c's 256-byte `_le_data`
+   path field).
+4. Copies the caller's `args` (up to 252 bytes) into the request packet
+   right after the path, via a hand-unrolled alignment-aware copy loop
+   (`ldl`/`ldr`/`sdl`/`sdr` for the unaligned case, `ld`/`sd` for the
+   aligned one, `lwl`/`lwr`/`swl`/`swr` for the final <8-byte tail) --
+   the same idiom already seen reconstructing sifrpc.o/sifcmd.o, not a
+   new pattern to learn.
+5. One `sceSifCallRpc(client, fno=4, size=512, ...)` to the IOP
+   loadfile server; propagates its status back (another hardcoded
+   negative on early-`bgezl` failure).
+
+No new external dependencies: `sceSifBindRpc`/`sceSifCallRpc` (already
+in freesce's sifrpc.c) and `memcmp`/`memcpy`/`memset`/`strncpy` (libc)
+are the entire U-set.  Comparable in scope to one sifcmd.o-class
+function, not a stub -- budget accordingly, but it's genuinely the
+minimal correct unit of work (one small member, no ripple into any
+other member).
+
+### Header readiness
+
+`ee/include/sifdev.h` already declares `sceSifLoadModule`/
+`LoadModuleBuffer`/`LoadStartModule(Buffer)`/`LoadElf`/`LoadElfPart`/
+`StopModule`/`UnloadModule`/`SearchModuleBy{Name,Address}`/
+`LoadFileReset` and `SCE_EVERSIONMISS` -- written in an earlier
+session, ahead of this disassembly.  Gap: `sceSifGetIopAddr`/
+`sceSifSetIopAddr` are NOT yet declared anywhere in the tree; add them
+when reconstructing eeloadfile.o.
+
+### Recommended scope
+
+1. **Minimal / librw-unblocking**: reconstruct `eeloadfile.o` (7 fns)
+   against DTL-S12010's real object, replacing `eeloadelf.c`.  One TU,
+   same "exactly SCE's layout" policy as every other member.  Nothing
+   else in KERNLFUNCS needs to change.
+2. **Full Milestone 1.5** (later, optional): rebuild the other 8
+   carryover members plus the 6 new ones, matching 2.0's shapes.  Only
+   worth doing if byte-parity against 2.0 specifically (not just
+   "linkable with 2.0-era code") becomes a goal in its own right.
