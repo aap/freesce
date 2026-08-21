@@ -3,9 +3,9 @@
  * Every entry here is the same shape: pack the arguments into a word array
  * on the stack and hand the kernel a function number and a pointer to it.
  * The kernel's DECI2 manager does the work; nothing is interpreted here.
- * Function numbers are the ones SCE's 1.0 deci2.o passes, read off the
- * object (10 entries -- grpopen/grpclose are a later-SDK addition, not
- * part of the 1.0 shape reconstructed here):
+ * Function numbers are the ones SCE's deci2.o passes, read off the object
+ * (10 entries -- grpopen/grpclose are a later-SDK addition, not part of
+ * this shape):
  *
  *	 1 open	  2 close      3 reqsend     4 poll     16 kputs
  *	-5 exrecv       -6 exsend      -7 exreqsend  -8 exlock  -9 exunlock
@@ -14,16 +14,24 @@
  * are: a sign, not an arithmetic negation of the plain form (exrecv is -5
  * where reqsend is 3).
  *
- * sceDeci2Open's args[] is a 4-word stack array, but only 3 words
- * (protocol, opt, handler) are ever written before the call: the 1.0
- * reference passes whatever garbage happens to be on the stack as the
- * 4th word (readelf confirms it -- no .bss/.data at all in deci2.o, so
- * there is no work-area allocation to point it at).  A later SDK
- * revision may well have added a real 4th argument -- see the diff-
- * forward milestones in ../../../LIBKERNL-PLAN.md -- but 1.0 does not,
- * and this reconstruction matches 1.0.
+ * 2.0 vs 1.0 (this member is a carryover, 9 of 10 functions 0/9 byte-
+ * identical): only sceDeci2Open changed.  1.0's args[] is a 4-word
+ * stack array with only 3 words (protocol, opt, handler) ever written
+ * -- the reference passes whatever garbage happens to be on the stack
+ * as the 4th word (no .bss/.data at all in 1.0's deci2.o, so there is
+ * no work-area allocation to point it at; see issues.txt #16).  2.0
+ * adds a real 4th argument: a pointer to a genuine 36-byte .bss buffer
+ * (the object's own symbol table names it `userarea`), OR'd with
+ * SCE_NOWBDC (0x20000000, "not write back d-cache" -- sifdev.h already
+ * had this constant defined from an earlier session, unused until now)
+ * to mark it uncached before handing it to the DECI2 manager.  The
+ * other 9 functions (and kputs) are untouched from 1.0.
+ *
+ * Reversed from DTL-S12010 libkernl.a(deci2.o); built with
+ * 2.9-ee-990721 (make kernl-check).
  */
 #include "libkernl.h"
+#include "sifdev.h"
 #include <deci2.h>
 
 #ifdef FREESCE_SKY_STUBS
@@ -56,6 +64,8 @@ int  kputs(const char *s)		{ (void)s; return -1; }
 
 int Deci2Call(int func, void *param);
 
+static u_char userarea[36] __attribute__((aligned(8)));
+
 int
 sceDeci2Open(unsigned short protocol, void *opt,
 	     void (*handler)(int event, int param, void *opt))
@@ -65,6 +75,7 @@ sceDeci2Open(unsigned short protocol, void *opt,
 	args[0] = protocol;
 	args[1] = (int)opt;
 	args[2] = (int)handler;
+	args[3] = (int)userarea | SCE_NOWBDC;
 	return Deci2Call(1, args);
 }
 

@@ -8,31 +8,33 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  3 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  4 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
-  superseding 1.0's two syscall-slot stand-ins of the same names), and
+  superseding 1.0's two syscall-slot stand-ins of the same names),
   `iopheap.o` (landed 2026-08-21, first *carryover* member rebuilt at
   2.0's shape: bind-guards added to Free/Load, all `printf` debug
   output removed, `sceSifInitIopHeap` now returns int instead of void
-  and no longer hangs on bind failure).  The other 14 (6 carryovers
-  that need a full rebuild at 2.0's shape + 6 new members + 1 empty
-  placeholder) are NOT started.  Detail: "STATUS TABLE — SDK 2.0 /
-  Milestone 1.5" below.
+  and no longer hangs on bind failure), and `deci2.o` (landed
+  2026-08-21, second carryover, 100% byte-exact: only `sceDeci2Open`
+  changed, gaining a real work-area pointer 1.0 never had).  The other
+  13 (7 carryovers that need a full rebuild at 2.0's shape + 5 new
+  members + 1 empty placeholder) are NOT started.  Detail: "STATUS
+  TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
-  build from 1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/
-  filestub (all still the members LANDED under the 1.0 milestone,
-  klib.c now minus its old SyncDCache/iSyncDCache syscall slots) plus
-  three 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
-  `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`),
-  `cache.o` (new at 2.0, no 1.0 file to replace), and `iopheap.o`
-  (rebuilt in place, same member name both vintages).  This is safe
+  build from 1.0-vintage klib/glue/tty/kprintf/sifcmd/sifrpc/filestub
+  (all still the members LANDED under the 1.0 milestone, klib.c now
+  minus its old SyncDCache/iSyncDCache syscall slots) plus four
+  2.0-vintage members: `eeloadfile.o` (replacing 1.0's `eeloadelf.o`,
+  plus its link-completeness shim `klibinfo20.c`), `cache.o` (new at
+  2.0, no 1.0 file to replace), and `iopheap.o`/`deci2.o` (both
+  rebuilt in place, same member name both vintages).  This is safe
   because the SIF RPC ABI didn't change between 1.0 and 2.0 — see the
   mix column in the 2.0 status table for exactly which vintage each
   currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 14 remaining 2.0 members if 2.0-specific byte-parity becomes
+  of the 13 remaining 2.0 members if 2.0-specific byte-parity becomes
   a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
 
@@ -120,7 +122,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | **LANDED 2026-08-21** — see "Milestone 1.5 cache.o RESULTS" below | 2.0 |
 | klib.o      | carryover, 0/9 byte-identical to 1.0's shape (drops InitMainThread/InitHeap/InitSys/EnableInt/DIntr/EIntr from the raw syscall table — moves to intr.o/thread.o) | not started | 1.0 minus SyncDCache/iSyncDCache (moved to cache.o) |
 | glue.o      | carryover, 0/9 byte-identical      | not started    | 1.0 |
-| deci2.o     | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| deci2.o     | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 10/10 byte-exact, see "Milestone 1.5 deci2.o RESULTS" below | 2.0 |
 | tty.o       | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | kprintf.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | sifcmd.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
@@ -173,12 +175,16 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          member rebuilt the same session too: iopheap.o (same name at
          both vintages, but 0/9 byte-identical to 1.0's shape -- a real
          rebuild, not a recompile) -- DONE 2026-08-21, see "Milestone
-         1.5 iopheap.o RESULTS" below.  Current per-member status for
+         1.5 iopheap.o RESULTS" below.  Second carryover the same
+         session: deci2.o -- 9 of 10 functions 0/9 byte-identical to
+         1.0, only sceDeci2Open changed (gained a real work-area
+         pointer) -- DONE 2026-08-21, 10/10 byte-exact, see "Milestone
+         1.5 deci2.o RESULTS" below.  Current per-member status for
          all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone
-         1.5" above.  The other 14 members stay out of scope for now;
-         1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/filestub
-         mix fine with 2.0-vintage eeloadfile.o/cache.o/iopheap.o since
-         the SIF RPC ABI didn't change between 1.0 and 2.0.
+         1.5" above.  The other 13 members stay out of scope for now;
+         1.0-vintage klib/glue/tty/kprintf/sifcmd/sifrpc/filestub mix
+         fine with 2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o
+         since the SIF RPC ABI didn't change between 1.0 and 2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -655,3 +661,45 @@ gcc` 15.2.0 with `-Wall` both show zero warnings. `Makefile`'s
 `kernl-check` line for iopheap.o repointed from `PARITYREF` (1.0) to
 `PARITYREF20` (2.0). No SKY-specific branch needed (the file never
 touches raw `ei`/`di`/cache instructions directly, same as 1.0's).
+
+## Milestone 1.5 deci2.o RESULTS (landed 2026-08-21)
+
+Fourth 2.0 member landed this session, and the second carryover
+rebuild -- picked right after iopheap.o because the raw size diff
+(1.0: 3212B, 2.0: 3328B) already hinted at a small, surgical change:
+9 of the 10 functions (`sceDeci2Close/ReqSend/Poll/ExRecv/ExSend/
+ExReqSend/ExLock/ExUnLock`, `kputs`) are byte-identical in size (and,
+it turned out, in every instruction) between the two vintages. Only
+`sceDeci2Open` grew, from 48B to 68B (+5 instructions), and the
+object gained a `.bss` section (36B, none in 1.0) it didn't have.
+
+The change: 1.0's `sceDeci2Open` args[] is a 4-word stack array with
+only 3 words ever written (protocol, opt, handler) -- issues.txt #16
+already found and documented that 1.0 passes stack garbage as the 4th
+word, since there's no `.bss`/`.data` in 1.0's object to point a real
+work area at. 2.0 fixes exactly that gap: it allocates a real 36-byte
+`.bss` buffer (the object's own symbol table names it `userarea`) and
+writes `(int)&userarea | 0x20000000` into `args[3]` before the call.
+`0x20000000` is `SCE_NOWBDC` ("not write back d-cache") -- already
+defined in `sifdev.h` from an earlier session but unused until now;
+OR'd into an EE KSEG0 address (0x80xxxxxx) it produces the KSEG1
+(uncached) equivalent (0xA0xxxxxx), the usual PS2 idiom for handing a
+buffer to a hardware/IOP-facing manager without cache-coherency
+concerns.
+
+Result: **10/10 functions EXACT**, `.bss` EXACT (36B) -- full 100%
+byte-parity on the first attempt, no residuals at all, matching 1.0's
+own 100% landing quality for this member. Zero warnings on all three
+toolchains (990721 parity compiler, freesce's own installed ee-gcc,
+ps2dev's `mips64r5900el-ps2-elf-gcc` 15.2.0 with `-Wall`, both
+hardware and `-DFREESCE_SKY_STUBS` builds).
+
+`make libs` builds `libkernl.a`/`libkernl_sky.a` clean, `deci2.o`/
+`userarea` each resolving to exactly one definition (checked with
+`ee-nm`). `Makefile`'s `kernl-check` line repointed from `PARITYREF`
+(1.0) to `PARITYREF20` (2.0). `userarea` is declared inside the
+`#else` (hardware) branch only, alongside the existing
+`#ifdef FREESCE_SKY_STUBS` split this file already had (SKY fails
+every `sceDeci2Open` with `DECI2_ERR_NOROUTE` rather than attempting a
+real DECI2 manager call, unchanged from 1.0) -- keeps the SKY build
+free of an unused-static warning.

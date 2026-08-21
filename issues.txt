@@ -1009,3 +1009,36 @@ robustness gaps in the verification tooling, not yet fixed.
     1.0-landing) 990721-specific alignment notice on the aligned(64)
     arrays. No SKY-specific branch needed (no raw ei/di/cache
     instructions in this file, same as 1.0's).
+
+#25 deci2.o RECONSTRUCTED for SDK 2.0: second carryover member,
+    picked right after iopheap.o because the raw size diff (1.0:
+    3212B, 2.0: 3328B) already hinted at a small, surgical change --
+    confirmed: 9 of 10 functions (sceDeci2Close/ReqSend/Poll/ExRecv/
+    ExSend/ExReqSend/ExLock/ExUnLock, kputs) are byte-identical in
+    size, and turned out to be byte-identical in every instruction
+    too. Only sceDeci2Open changed (48B -> 68B, +5 instructions), and
+    the object gained a 36-byte .bss section (none in 1.0).
+    The change closes exactly the gap #16 documented for 1.0:
+    sceDeci2Open's args[] is a 4-word stack array with only 3 words
+    ever written (protocol, opt, handler); 1.0 passes whatever
+    garbage is on the stack as the 4th word since there's no .bss to
+    point a real work area at. 2.0 allocates a real 36-byte .bss
+    buffer (the object's own symbol table names it `userarea`) and
+    writes (int)&userarea | 0x20000000 into args[3] before the call.
+    0x20000000 is SCE_NOWBDC ("not write back d-cache") -- already
+    defined in sifdev.h from an earlier session but unused until now;
+    OR'd into an EE KSEG0 address it produces the KSEG1 (uncached)
+    equivalent, the usual idiom for handing a buffer to a hardware/
+    IOP-facing manager without cache-coherency concerns.
+    Result: 10/10 functions EXACT, .bss EXACT (36B) -- full 100%
+    byte-parity on the first attempt, no residuals, matching 1.0's
+    own 100% landing quality for this member. Zero warnings on all
+    three toolchains (990721 parity compiler, freesce's own installed
+    ee-gcc, ps2dev's mips64r5900el-ps2-elf-gcc 15.2.0 with -Wall,
+    both hardware and -DFREESCE_SKY_STUBS builds).
+    deci2.c unchanged in KERNLFUNCS (same member name both vintages);
+    Makefile's kernl-check line repointed from PARITYREF (1.0) to
+    PARITYREF20 (2.0). userarea is declared inside the #else
+    (hardware) branch only, keeping the SKY build (which fails every
+    sceDeci2Open with DECI2_ERR_NOROUTE, unchanged from 1.0) free of
+    an unused-static warning.
