@@ -61,8 +61,8 @@ minus eestub.c.
 |-------------|-------|-----------------------------------------|--------|
 | klib.o      | 24235 | 130 T — the whole kernel API incl. thread/intr/cache/sema/SetAlarm/iWakeupThread (1.0 has NO separate thread.o/intr.o/cache.o/diei.o; no DIntr/EIntr/_iWakeupThread/InitThread yet) | PARTIAL — freesce's split files cover ~44 symbols (reversed vs 2.4/3.0.3); re-diff per function vs 1.0 |
 | glue.o      | 5068  | VSync VSyncSleepThread get_mem_info putnum close fstat getpid ioctl isatty kill lseek open read sbrk stat unlink write | PARTIAL — have the 2.4-era set; 1.0's VSyncSleepThread/get_mem_info/putnum differ from 2.4's VSync2/sceResetttyinit |
-| deci2.o     | 3212  | kputs + 10 sceDeci2* (NO GrpOpen/GrpClose yet) | PARTIAL — opus's deci2.o has the 13-fn 2.4 set; re-diff vs 1.0 |
-| tty.o       | 4600  | sceTtyInit sceTtyRead sceTtyWrite | PARTIAL — have them; verify vs 1.0 object |
+| deci2.o     | 3212  | kputs + 10 sceDeci2* (NO GrpOpen/GrpClose yet) | LANDED 2026-08-21 — 10/10 byte-exact, no .data/.bss/.rodata (ref has none either). Dropped GrpOpen/GrpClose (2.4+ addition, not in 1.0) and a wrong "4th word work-area" theory: sceDeci2Open's args[3] is never written in 1.0 -- it passes stack garbage to Deci2Call, no work-area allocation exists in the object at all. See issues.txt #16. |
+| tty.o       | 4600  | sceTtyInit sceTtyRead sceTtyWrite | RE-DIFFED 2026-08-21 — 3/7 byte-exact (QueueInit, QueuePeekWriteDone, QueuePeekReadDone); .rodata/.bss byte-exact. sceTtyHandler/sceTtyWrite/sceTtyRead/sceTtyInit structural (register alloc + scheduling). Two real bugs found+fixed: `socket` field needed `volatile` (dead-store-forwarding was eliding a reload the ref has); sceTtyWrite called 2.4-era DIntr()/EIntr() where 1.0 has raw unconditional `di`/`ei` (no diei.o yet, matches eestub.c's idiom). See issues.txt #15. |
 | kprintf.o   | 7636  | _printf 1368 kprintf 88 scePrintf 88 printfloat 416 ftoi 148 itof 184 deci2Putchar 176 kputchar 44 serialPutchar 52 | MISSING — stale row, corrected 2026-08-16: the TOOL-vintage kprintf.c was removed from the tree per the decomposition decision above (it's post-1.0, stays in the diag track); freesce currently has no kprintf.c at all. serialPutchar's byte-exactness (noted above) was against the diag-track probe, not a landed member. |
 | sifcmd.o    | 7384  | SIF command layer (1.0 shape)          | MISSING |
 | sifrpc.o    | 8480  | SIF RPC layer (1.0 shape)              | MISSING |
@@ -79,9 +79,11 @@ Phase 0  memberdiff.py harness (build/score loop vs kernl10/) — DONE;
 Phase 1  stub/syscall class: klib.o's raw syscalls, eestub.o, padstub.o.
          eestub.o and padstub.o = LANDED (see table). klib.o's raw
          syscalls still open (it's the 130-symbol PARTIAL row).
-Phase 2  small C: eeloadelf.o, iopheap.o = LANDED (see table).
-         glue.o, tty.o, deci2.o still PARTIAL (2.4-era sources on hand,
-         not yet re-diffed vs 1.0).
+Phase 2  small C: eeloadelf.o, iopheap.o, deci2.o = LANDED (see table).
+         tty.o re-diffed 2026-08-21 (see table, issues.txt #15).
+         glue.o still PARTIAL (2.4-era sources on hand, not yet
+         re-diffed vs 1.0; scattered across per-function files, needs
+         assembling into one TU first).
 Phase 3  filestub.o (fs_* core) = LANDED (see table). kprintf.o is back
          to MISSING (the TOOL-vintage source was removed from the tree,
          see the STATUS TABLE row) — needs a fresh 1.0 reconstruction,

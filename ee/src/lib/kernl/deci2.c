@@ -3,30 +3,28 @@
  * Every entry here is the same shape: pack the arguments into a word array
  * on the stack and hand the kernel a function number and a pointer to it.
  * The kernel's DECI2 manager does the work; nothing is interpreted here.
- * Function numbers are the ones SCE's deci2.o passes, read off the object:
+ * Function numbers are the ones SCE's 1.0 deci2.o passes, read off the
+ * object (10 entries -- grpopen/grpclose are a later-SDK addition, not
+ * part of the 1.0 shape reconstructed here):
  *
  *	 1 open	  2 close      3 reqsend     4 poll     16 kputs
- *	32 grpopen       33 grpclose
  *	-5 exrecv       -6 exsend      -7 exreqsend  -8 exlock  -9 exunlock
  *
  * The "Ex" calls are negative the way libkernl's interrupt-context syscalls
  * are: a sign, not an arithmetic negation of the plain form (exrecv is -5
  * where reqsend is 3).
  *
- * sceDeci2Open passes the kernel a fourth word the public prototype does not
- * mention: the uncached address of a 36-byte static work area, which is
- * where the manager keeps this program's socket bookkeeping.  SCE has
- * exactly one such area for the whole library, so opening a second protocol
- * reuses it; that is the original's behaviour and freesce keeps it rather
- * than inventing a per-socket pool the kernel might not expect.
- *
- * The area is uncached (| 0x20000000) because the manager writes it from
- * interrupt context behind the EE's back.
+ * sceDeci2Open's args[] is a 4-word stack array, but only 3 words
+ * (protocol, opt, handler) are ever written before the call: the 1.0
+ * reference passes whatever garbage happens to be on the stack as the
+ * 4th word (readelf confirms it -- no .bss/.data at all in deci2.o, so
+ * there is no work-area allocation to point it at).  A later SDK
+ * revision may well have added a real 4th argument -- see the diff-
+ * forward milestones in ../../../LIBKERNL-PLAN.md -- but 1.0 does not,
+ * and this reconstruction matches 1.0.
  */
 #include "libkernl.h"
 #include <deci2.h>
-
-#define UNCACHED(p)	((int)(p) | 0x20000000)
 
 #ifdef FREESCE_SKY_STUBS
 
@@ -45,12 +43,6 @@ int sceDeci2Open(unsigned short protocol, void *opt,
 int  sceDeci2Close(int s)		{ (void)s; return DECI2_ERR_INVALSOCK; }
 int  sceDeci2ReqSend(int s, char d)	{ (void)s; (void)d; return DECI2_ERR_INVALSOCK; }
 void sceDeci2Poll(int s)		{ (void)s; }
-int  sceDeci2GrpOpen(unsigned char g, void *opt, void (*h)(int, int, void *))
-{
-	(void)g; (void)opt; (void)h;
-	return DECI2_ERR_NOROUTE;
-}
-int  sceDeci2GrpClose(int s)		{ (void)s; return DECI2_ERR_INVALSOCK; }
 int  sceDeci2ExRecv(int s, void *b, unsigned short l)
 					{ (void)s; (void)b; (void)l; return DECI2_ERR_INVALSOCK; }
 int  sceDeci2ExSend(int s, void *b, unsigned short l)
@@ -64,10 +56,6 @@ int  kputs(const char *s)		{ (void)s; return -1; }
 
 int Deci2Call(int func, void *param);
 
-/* Where the kernel keeps the DECI2 state for this program.  36 bytes is the
- * size of SCE's; the layout is the manager's business, not ours. */
-static char userarea[36];
-
 int
 sceDeci2Open(unsigned short protocol, void *opt,
 	     void (*handler)(int event, int param, void *opt))
@@ -77,7 +65,6 @@ sceDeci2Open(unsigned short protocol, void *opt,
 	args[0] = protocol;
 	args[1] = (int)opt;
 	args[2] = (int)handler;
-	args[3] = UNCACHED(userarea);
 	return Deci2Call(1, args);
 }
 
@@ -107,29 +94,6 @@ sceDeci2Poll(int s)
 
 	args[0] = s;
 	Deci2Call(4, args);
-}
-
-/* Not in the SDK's deci2.h, but exported by its deci2.o.  A "group" is a
- * set of protocols the manager delivers together. */
-int
-sceDeci2GrpOpen(unsigned char grp, void *opt,
-		void (*handler)(int event, int param, void *opt))
-{
-	int args[8];
-
-	args[0] = grp;
-	args[1] = (int)opt;
-	args[2] = (int)handler;
-	return Deci2Call(32, args);
-}
-
-int
-sceDeci2GrpClose(int s)
-{
-	int args[4];
-
-	args[0] = s;
-	return Deci2Call(33, args);
 }
 
 int

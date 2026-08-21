@@ -65,7 +65,7 @@ typedef struct {
 } Queue;
 
 typedef struct {
-	int		socket;
+	volatile int	socket;
 	int		wlen;		/* bytes of the packet still to send */
 	unsigned int	racc;		/* bytes of the packet received so far */
 	volatile int	busy;		/* a write is in flight              */
@@ -140,8 +140,8 @@ QueueInit(int size)
 
 	q.size = size;
 	q.count = 0;
-	q.rptr = q.buf;
 	q.wptr = q.buf;
+	q.rptr = q.buf;
 	return &q;
 }
 
@@ -246,8 +246,8 @@ sceTtyInit(void)
 	w->hdr.proto = TTY_PROTO;
 	w->hdr.src = 'E';		/* Emotion Engine */
 	w->hdr.dest = 'H';		/* Host           */
-	w->port = 0;
 	w->hdr.rsvd = 0;
+	w->port = 0;
 
 	ti->q = QueueInit(QSIZE);
 	return 1;
@@ -260,19 +260,23 @@ sceTtyWrite(const void *buf, unsigned int len)
 	const char *src = buf;
 	TtyPacket *w;
 	char *p;
-	int n, nout, intr;
+	int n, nout, cnt;
 
 	if(ti->busy)
 		return -1;		/* the previous packet is still going */
-	intr = DIntr();
-	ti->busy = 1;
+	/* 1.0 has no separate DIntr()/EIntr() objects yet (see diei.o's
+	 * absence from the member list): the disable is inline and
+	 * unconditional, same idiom as eestub.c's sceOpen. */
+	__asm__("di");
 
 	w = (TtyPacket *)UNCACHED(wbuf);
-	ti->wptr = (unsigned char *)w;
+	ti->busy = 1;
 	p = w->data;
+	ti->wptr = (unsigned char *)w;
 	n = 0;				/* bytes packed  */
 	nout = 0;			/* bytes consumed from the caller */
-	while(len-- != 0){
+	cnt = (int)len;
+	while(cnt-- != 0){
 		if(*src == '\n'){
 			*p++ = '\r';
 			if(++n >= MAXTEXT)
@@ -288,8 +292,7 @@ sceTtyWrite(const void *buf, unsigned int len)
 	w->hdr.len = ti->wlen;
 	if(sceDeci2ReqSend(ti->socket, w->hdr.dest) < 0){
 		ti->busy = 0;
-		if(intr)
-			EIntr();
+		__asm__("ei");
 		return -1;
 	}
 
@@ -299,8 +302,7 @@ sceTtyWrite(const void *buf, unsigned int len)
 	while(ti->busy)
 		sceDeci2Poll(ti->socket);
 
-	if(intr)
-		EIntr();
+	__asm__("ei");
 	return nout;
 }
 

@@ -382,3 +382,60 @@ VERIFY-kernl10 was asserted, not checked by any automated gate; the
 (`readelf -S`/`readelf -s` on ref vs rebuilt objects, comparing total
 section size against the last symbol's offset). Both are open
 robustness gaps in the verification tooling, not yet fixed.
+
+--- libkernl 1.0, tty.o (2026-08-21) ---
+#15 tty.o RE-DIFFED against the 1.0 reference (Phase 2, per
+    LIBKERNL-PLAN.md's work order): 3/7 byte-exact (QueueInit,
+    QueuePeekWriteDone, QueuePeekReadDone); .rodata/.bss byte-exact.
+    sceTtyHandler/sceTtyWrite/sceTtyRead/sceTtyInit remain structural
+    (register allocation + scheduling, same residual classes as the
+    other landed members) but two real bugs were found and fixed:
+    - `TtyInfo.socket` must be `volatile`. Without it, 990721's -O2
+      elides the reload of `ti->socket` right after storing it
+      (dead-store-forwarding), collapsing sceTtyInit's
+      store+reload+bgez into store+bgez -- 3 fewer instructions and a
+      different branch shape than the reference the whole way through
+      the function. Confirmed by declaring it volatile and diffing:
+      the reload reappears byte-for-byte where the reference has it.
+    - sceTtyWrite calls no DIntr()/EIntr() at all in the reference --
+      it's raw `di`/`ei` opcodes, unconditional, no saved "was
+      already disabled" state.  This matches LIBKERNL-PLAN.md's
+      klib.o row ("1.0 has NO separate thread.o/intr.o/cache.o/diei.o
+      yet") and the existing idiom in eestub.c's sceOpen
+      (`__asm__("di"); ...; __asm__("ei");`, no return-value
+      tracking).  The freesce reconstruction had called the 2.4-era
+      DIntr()/EIntr() functions (correct for later SDK versions, see
+      API-NOTES.md, but wrong shape for 1.0); fixed to match eestub.c's
+      inline-asm idiom.  Also found and fixed in the same function: an
+      `unsigned int len` post-decrement loop condition
+      (`while(len-- != 0)`) makes 990721 materialize the -1 sentinel
+      as `lui $t,0xffff; ori $t,$t,0xffff` (2 instructions) instead of
+      the 1-instruction `li $t,-1` the reference uses; copying the
+      parameter to a signed `int` local before the loop fixes it.
+    Together: sceTtyInit 0.69->0.78 ratio, sceTtyWrite 0.23->0.38 (23
+    fewer instructions, now 70 vs the reference's 76 -- was 84).
+    `make kernl-check` now covers tty.o (needs `-I ee/include` for
+    <deci2.h>/<eekernel.h>, unlike the other five members which only
+    use quoted local headers).
+
+--- libkernl 1.0, deci2.o (2026-08-21) ---
+#16 deci2.o LANDED: 10/10 byte-exact, first member to reach 100%.
+    Two fixes to the pre-existing (2.4-era) source, both found by the
+    same "re-diff vs 1.0" pass LIBKERNL-PLAN.md's Phase 2 calls for:
+    - Dropped `sceDeci2GrpOpen`/`sceDeci2GrpClose`.  1.0's deci2.o is
+      10 functions, not 12; grp{open,close} (fnos 32/33) are a later
+      SDK addition.  Nothing else in the tree called them.
+    - `sceDeci2Open`'s "4th word" was invented, not reversed: the
+      pre-existing source declared a `static char userarea[36]`
+      work area and passed its uncached address as Deci2Call's 4th
+      stack word, with a comment claiming this was read off the
+      shipped object.  The 1.0 reference object has NO .data/.bss at
+      all (readelf -S confirms 0 bytes both sections) and its
+      sceDeci2Open only ever writes 3 of the 4 stack words before the
+      call -- the 4th is whatever garbage is already on the stack.
+      Whatever later SDK version the "userarea" theory came from (if
+      any), it isn't 1.0; removing it made the function -- and the
+      whole object, since it was the only thing touching .data/.bss --
+      byte-exact including data sections.  Worth checking whether the
+      2.4/3.0.3 diff-forward passes (Milestone 2/3) actually need a
+      real work area, or whether that was simply wrong throughout.

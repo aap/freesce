@@ -512,5 +512,7 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/eeloadelf.o ee/src/lib/kernl/eeloadelf.c
 	python3 scripts/memberdiff.py $(PARITYREF)/iopheap.o ee/src/lib/kernl/iopheap.c
 	python3 scripts/memberdiff.py $(PARITYREF)/filestub.o ee/src/lib/kernl/filestub.c
+	python3 scripts/memberdiff.py $(PARITYREF)/tty.o ee/src/lib/kernl/tty.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
 
 .PHONY: all clean headers crt libs test check-irx kernl-check
