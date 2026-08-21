@@ -344,16 +344,16 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              AddIntcHandler AddIntcHandler2 RemoveIntcHandler \
              AddDmacHandler AddDmacHandler2 RemoveDmacHandler \
              SetGsCrt GsPutIMR GsGetIMR iGsPutIMR SetVSyncFlag \
-             VSync VSync2 SyncDCache iSyncDCache \
-             EndOfHeap sbrk getpid isatty ioctl close lseek kill \
-             open stat unlink fstat ttyglue \
+             VSync2 SyncDCache iSyncDCache \
+             EndOfHeap SetHeap print \
              sceSifSetDma sceSifDmaStat isceSifSetDma isceSifDmaStat \
              sceSifSetDChain isceSifSetDChain sceSifGetReg sceSifSetReg \
              CreateSema DeleteSema SignalSema iSignalSema \
              WaitSema PollSema iPollSema \
              SleepThread WakeupThread iWakeupThread _iWakeupThread \
              GetThreadId \
-             Deci2Call deci2 tty eestub padstub eeloadelf iopheap filestub
+             Deci2Call deci2 tty eestub padstub eeloadelf iopheap filestub \
+             glue
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
@@ -514,5 +514,6 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/filestub.o ee/src/lib/kernl/filestub.c
 	python3 scripts/memberdiff.py $(PARITYREF)/tty.o ee/src/lib/kernl/tty.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF)/glue.o ee/src/lib/kernl/glue.c -I ee/include
 
 .PHONY: all clean headers crt libs test check-irx kernl-check

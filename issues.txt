@@ -439,3 +439,49 @@ robustness gaps in the verification tooling, not yet fixed.
       byte-exact including data sections.  Worth checking whether the
       2.4/3.0.3 diff-forward passes (Milestone 2/3) actually need a
       real work area, or whether that was simply wrong throughout.
+
+--- libkernl 1.0, glue.o (2026-08-21) ---
+#17 glue.o LANDED: 17/17 byte-exact, including .data (12B: ttyinit,
+    vSyncSleepThread, heap_ptr, in that order -- SCE explicitly
+    initializes even the zero ones, which is the only way old-style C
+    keeps them out of .bss; tentative `static int x;` declarations
+    landed in .bss and broke the section match until fixed). Second
+    member (after deci2.o) to reach 100%. Absorbed 13 separate 2.4-era
+    files (close/fstat/getpid/ioctl/isatty/kill/lseek/open/sbrk/stat/
+    unlink/ttyglue/VSync.c) into one glue.c matching SCE's object
+    layout; VSync2.c (not in 1.0's glue.o) is untouched, a later
+    addition.  Findings, roughly in order of how much they cost to
+    find:
+    - Confirms the tty.o pattern: no DIntr()/EIntr() in 1.0 (VSync
+      touches INTC_STAT completely unprotected -- not even di/ei;
+      sbrk brackets its section with raw di/ei, same idiom as
+      eestub.c's sceOpen). No sceResetttyinit() either (an IOP-reboot
+      recovery hook that isn't in this vintage).
+    - sbrk() doesn't call EndOfHeap() (syscall 62, what the 2.4-era
+      source used) -- it calls a different, previously undocumented
+      function, `SetHeap(1, 0)`, syscall 123, freshly reconstructed
+      as SetHeap.c (a raw 2-arg wrapper; the 2nd arg is passed through
+      untouched, same as putnum's `print()`, syscall 117, print.c --
+      both found live in klib.o's symbol table, `readelf -Ws`, and
+      transcribed from its disassembly since klib.o itself is still
+      the 130-symbol PARTIAL row). heap_ptr is also NOT lazily
+      initialized to `&_end` on first call (the 2.4-era sbrk.c's
+      `if(brk == 0) brk = &_end;`) -- it's a real static initializer,
+      matching the .data finding above.
+    - Two functions (VSync's spin path, VSyncSleepThread's syscall
+      path) return whatever garbage is left in $2 rather than an
+      explicit value -- confirmed by removing the C-level `return`
+      entirely and getting a byte-exact match; SCE's own 1.0 C falls
+      off the end of a non-void function on both paths. Reproduced
+      with `register int r __asm__("$2");` bound directly to the
+      return register, which avoids gcc inserting an extra register
+      copy a same-signature-but-unpinned local variable does not.
+    - putnum's byte-exactness needed the same explicit-register
+      trick a second time (`register char *p __asm__("$5");`, i.e.
+      $a1) for its walking output pointer -- an ordinary `char *`
+      local produced a correct but non-matching instruction order.
+    - write/read only matched once restructured from nested
+      `if(...) return -1;` guard clauses to `goto fail; ... fail:
+      return -1;` -- gcc's cross-jump merging only found the shared
+      tail through the explicit goto, not the semantically identical
+      nested-return form.
