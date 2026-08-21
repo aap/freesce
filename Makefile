@@ -337,10 +337,13 @@ crt: $(CRTOBJS) $(CRTSKYOBJS)
 KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              DIntr EIntr \
              _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
+             _SetAlarm _ReleaseAlarm \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
+             _iSetAlarm _iReleaseAlarm _iRotateThreadReadyQueue \
              AddIntcHandler2 AddDmacHandler2 \
              iGsPutIMR SetVSyncFlag \
              EndOfHeap _iWakeupThread \
+             intr thread \
              deci2 tty padstub eeloadfile klibinfo20 cache iopheap \
              filestub glue klib sifcmd sifrpc kprintf
 
@@ -354,13 +357,17 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
 # sceSifSetReg -- git history has them if needed).  SyncDCache/
 # iSyncDCache are 2 more: klib.c no longer defines them either (see
 # klib.c's own header comment) -- cache.c ships real 2.0-vintage
-# implementations instead (Milestone 1.5).  7 more names have
-# genuinely different, later-SDK behaviour (DIntr/EIntr-wrapped
-# Enable/DisableIntc/Dmac, real-logic iFlushCache/iWakeupThread,
-# differently-numbered FlushCache) and stay parked in
-# ee/src/lib/kernl/2.4-forward/ -- not built, not in VPATH, kept as
-# reference for the 2.4 diff-forward milestone.  See that directory's
-# README.md and issues.txt #18.
+# implementations instead (Milestone 1.5).  EnableIntc/DisableIntc/
+# EnableDmac/DisableDmac/SetAlarm/ReleaseAlarm and their six i-variants
+# (12 more) moved the same way to intr.c, and iRotateThreadReadyQueue/
+# iWakeupThread (2 more) to thread.c -- both brand-new Milestone 1.5
+# members, whose raw underscore-prefixed syscall slots are now their
+# own tiny KERNLFUNCS members too (_EnableIntc.c etc.) rather than
+# living inside klib.c.  Only iFlushCache/FlushCache (2 names) still
+# have genuinely different, later-SDK behaviour (a differently-numbered
+# syscall) and stay parked in ee/src/lib/kernl/2.4-forward/ -- not
+# built, not in VPATH, kept as reference for the 2.4 diff-forward
+# milestone.  See that directory's README.md and issues.txt #18.
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
@@ -514,6 +521,8 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF20)/tty.o ee/src/lib/kernl/tty.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/glue.o ee/src/lib/kernl/glue.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/intr.o ee/src/lib/kernl/intr.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/thread.o ee/src/lib/kernl/thread.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include

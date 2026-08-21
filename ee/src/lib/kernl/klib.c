@@ -12,24 +12,30 @@
  * future use"), not "InitMainThread" -- read off klib.o's own symbol
  * table, not assumed from a later SDK's naming.
  *
- * This is the shipped implementation for 128 of 1.0's 130 names -- 29
+ * This is the shipped implementation for 114 of 1.0's 130 names -- 29
  * formerly separate per-function files (SetHeap, print, Deci2Call,
  * GetThreadId, the sema/AddIntcHandler/GsIMR/sceSif* family, ...) were
- * byte-identical to 1.0 and got absorbed here.  SyncDCache/iSyncDCache
- * are the other 2: 1.0's klib.o has them as plain raw-syscall slots
- * (101/-105) too, but freesce ships cache.c's real 2.0-vintage
- * implementations for those two names instead (see cache.c, and
- * LIBKERNL-PLAN.md's Milestone 1.5 status table) -- this file no
- * longer defines them, in either branch below, to avoid a duplicate
- * symbol.  7 more names in this file (EnableIntc, DisableIntc,
- * EnableDmac, DisableDmac, iFlushCache, iWakeupThread, FlushCache)
- * have a sibling in ../2.4-forward/ with genuinely different,
- * later-SDK behaviour (DIntr()/EIntr()-wrapped, real thread logic, or
- * a renumbered syscall) -- that directory is not built and not in
- * VPATH, so this file's plain 1.0 syscall is what actually ships for
- * those names today.  See issues.txt for the full breakdown and
- * ../2.4-forward/README.md for why those sources are worth keeping
- * around.
+ * byte-identical to 1.0 and got absorbed here.  16 more are the raw
+ * syscall slots freesce's own 2.0-vintage members now supersede with
+ * real logic under their public (non-underscore) name: SyncDCache/
+ * iSyncDCache moved to cache.c (Milestone 1.5); EnableIntc/DisableIntc/
+ * EnableDmac/DisableDmac/SetAlarm/ReleaseAlarm and their six i-variants
+ * moved to intr.c, which brackets the renamed raw slot (now
+ * _EnableIntc etc., see the corresponding _*.c file) in a DIntr/EIntr-
+ * shaped critical section; iRotateThreadReadyQueue/iWakeupThread moved
+ * to thread.c, which defers to a dedicated helper thread instead of
+ * calling the raw slot directly (iWakeupThread still falls back to the
+ * renamed _iWakeupThread raw slot on one path).  This file no longer
+ * defines any of those 16 names, in either branch below, to avoid a
+ * duplicate symbol -- their raw (underscore-prefixed) slots are still
+ * shipped, just as their own separate KERNLFUNCS members now (see
+ * LIBKERNL-PLAN.md's Milestone 1.5 status table).  2 more names in
+ * this file (iFlushCache, FlushCache) have a sibling in ../2.4-forward/
+ * with genuinely different, later-SDK behaviour (a renumbered syscall)
+ * -- that directory is not built and not in VPATH, so this file's
+ * plain 1.0 syscall is what actually ships for those two names today.
+ * See issues.txt for the full breakdown and ../2.4-forward/README.md
+ * for why those sources are worth keeping around.
  *
  * Signatures: 57 of 130 come straight from eekernel.h, ~13 more from
  * the existing per-function files above.  The rest -- almost entirely
@@ -207,90 +213,6 @@ RemoveDmacHandler(int dmac, int hid)
 }
 
 int
-EnableIntc(int intc)
-{
-	(void)intc;
-	return 0;
-}
-
-int
-DisableIntc(int intc)
-{
-	(void)intc;
-	return 0;
-}
-
-int
-EnableDmac(int dmac)
-{
-	(void)dmac;
-	return 0;
-}
-
-int
-DisableDmac(int dmac)
-{
-	(void)dmac;
-	return 0;
-}
-
-int
-SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	(void)time; (void)handler; (void)arg;
-	return 0;
-}
-
-int
-ReleaseAlarm(int id)
-{
-	(void)id;
-	return 0;
-}
-
-int
-iEnableIntc(int intc)
-{
-	(void)intc;
-	return 0;
-}
-
-int
-iDisableIntc(int intc)
-{
-	(void)intc;
-	return 0;
-}
-
-int
-iEnableDmac(int dmac)
-{
-	(void)dmac;
-	return 0;
-}
-
-int
-iDisableDmac(int dmac)
-{
-	(void)dmac;
-	return 0;
-}
-
-int
-iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	(void)time; (void)handler; (void)arg;
-	return 0;
-}
-
-int
-iReleaseAlarm(int id)
-{
-	(void)id;
-	return 0;
-}
-
-int
 CreateThread(struct ThreadParam *param)
 {
 	(void)param;
@@ -372,13 +294,6 @@ RotateThreadReadyQueue(int prio)
 }
 
 int
-iRotateThreadReadyQueue(int prio)
-{
-	(void)prio;
-	return 0;
-}
-
-int
 ReleaseWaitThread(int tid)
 {
 	(void)tid;
@@ -420,13 +335,6 @@ SleepThread(void)
 
 int
 WakeupThread(int tid)
-{
-	(void)tid;
-	return 0;
-}
-
-int
-iWakeupThread(int tid)
 {
 	(void)tid;
 	return 0;
@@ -1074,78 +982,6 @@ RemoveDmacHandler(int dmac, int hid)
 }
 
 int
-EnableIntc(int intc)
-{
-	return _fs_sc1(20, (int)intc);
-}
-
-int
-DisableIntc(int intc)
-{
-	return _fs_sc1(21, (int)intc);
-}
-
-int
-EnableDmac(int dmac)
-{
-	return _fs_sc1(22, (int)dmac);
-}
-
-int
-DisableDmac(int dmac)
-{
-	return _fs_sc1(23, (int)dmac);
-}
-
-int
-SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	return _fs_sc3(24, (int)time, (int)handler, (int)arg);
-}
-
-int
-ReleaseAlarm(int id)
-{
-	return _fs_sc1(25, (int)id);
-}
-
-int
-iEnableIntc(int intc)
-{
-	return _fs_sc1(-26, (int)intc);
-}
-
-int
-iDisableIntc(int intc)
-{
-	return _fs_sc1(-27, (int)intc);
-}
-
-int
-iEnableDmac(int dmac)
-{
-	return _fs_sc1(-28, (int)dmac);
-}
-
-int
-iDisableDmac(int dmac)
-{
-	return _fs_sc1(-29, (int)dmac);
-}
-
-int
-iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	return _fs_sc3(-30, (int)time, (int)handler, (int)arg);
-}
-
-int
-iReleaseAlarm(int id)
-{
-	return _fs_sc1(-31, (int)id);
-}
-
-int
 CreateThread(struct ThreadParam *param)
 {
 	return _fs_sc1(32, (int)param);
@@ -1221,12 +1057,6 @@ RotateThreadReadyQueue(int prio)
 }
 
 int
-iRotateThreadReadyQueue(int prio)
-{
-	return _fs_sc1(-44, (int)prio);
-}
-
-int
 ReleaseWaitThread(int tid)
 {
 	return _fs_sc1(45, (int)tid);
@@ -1266,12 +1096,6 @@ int
 WakeupThread(int tid)
 {
 	return _fs_sc1(51, (int)tid);
-}
-
-int
-iWakeupThread(int tid)
-{
-	return _fs_sc1(-52, (int)tid);
 }
 
 int

@@ -5,6 +5,9 @@ Findings from using freesce as a build SDK for the TOOL diag-suite
 reconstructions (/u/aap/fun/toolps2/build/). All confirmed with tool
 output; workarounds noted where one exists.
 
+SKY simulator (ee-run) hardware-behavior findings live separately in
+SKY-ISSUES.md — same format, S# numbering.
+
 #1  [CORRECTED — misattributed, not a freesce bug] _exit collision
     Original report: libkernl.a defines `_exit`, colliding with crt0.o,
     and blamed "newlib's exit.c pulls the kernl member".  WRONG.
@@ -1224,3 +1227,116 @@ robustness gaps in the verification tooling, not yet fixed.
     needed -- new_iob's inlined `ei` is the same operation 1.0's
     eestub.c already did unconditionally with no SKY guard on an
     already-shipped file).
+
+#29 intr.o + thread.o RECONSTRUCTED for SDK 2.0: sixth and seventh
+    Milestone 1.5 members, both brand new (no 1.0 equivalent), and the
+    first pass to also touch klib.c a *second* time (the first was
+    cache.o superseding SyncDCache/iSyncDCache).
+    intr.o: EnableIntc/DisableIntc/EnableDmac/DisableDmac/SetAlarm/
+    ReleaseAlarm and their six i-variants move out of klib.o's raw
+    syscall table (same slot numbers as 1.0: 20-25 thread-context,
+    -26..-31 interrupt-context) into real wrapper functions. The six
+    thread-context wrappers bracket the renamed raw slot (now
+    _EnableIntc etc., their own tiny KERNLFUNCS members) in a fully
+    inlined DIntr/EIntr-shaped critical section -- confirmed from the
+    object's .rel.text: zero external relocations besides the six raw
+    syscalls, so it can't be routed through DIntr()/EIntr() either,
+    same as cache.o's SyncDCache/InvalidDCache. The six i-variants are
+    trivial: call the renamed interrupt-context raw slot, one `sync',
+    return. Landed 6/12 EXACT (all six i-variants); the six real
+    wrappers hit the reference's *exact* instruction count every time,
+    carrying only the same register-allocation residual (mfc0 Status
+    into a callee-saved register directly vs routing through a scratch
+    register first) cache.o's own findings already flagged and
+    declined to force via bundling -- tried the identical
+    "mfc0+and bundled into one asm block" fix that worked for cache.o's
+    TagLo read here too, purely to confirm the precedent still holds:
+    it made every function measurably worse (same outcome cache.o
+    documented for its OWN Status read), so reverted without further
+    attempts. One real source-order finding: the reference orders the
+    six thread-context wrappers DisableIntc/EnableIntc/DisableDmac/
+    EnableDmac/SetAlarm/ReleaseAlarm (Disable before Enable) but the
+    six i-variants iEnableIntc/iDisableIntc/... (Enable before
+    Disable) -- matching this exactly (rather than a uniform order)
+    was needed before the diff tool's relocation-target labels ("jal 0
+    <X>") stopped producing spurious same-function-different-label
+    noise for every sibling function in the file.
+    thread.o: InitThread() lazily creates one dedicated, initial-
+    priority-0-then-raised-to-1 helper thread (topThread, running on a
+    static 1024-byte stack) whose only job is running WakeupThread()/
+    RotateThreadReadyQueue() in real thread context on behalf of
+    iWakeupThread/iRotateThreadReadyQueue, which move out of klib.o's
+    raw table (interrupt-context raw slots -44/-52 only, no
+    thread-context equivalent ever existed for these two names) the
+    same way intr.o's six did. Interrupt context can't safely run
+    those two calls directly (may reschedule), so the two wrappers
+    write a one-shot {cmd,id} command into a shared static struct and
+    iSignalSema() topThread's semaphore instead of calling through.
+    iWakeupThread additionally has a fast path the object reveals but
+    doesn't name: it first tries an undocumented raw interrupt syscall
+    at slot -47 (no klib.o wrapper claims that slot; called directly
+    inline via _fs_sc1, not through a named stub) passing the target
+    tid, and only takes the defer-to-topThread path when that syscall's
+    result equals the tid unchanged; otherwise it falls back to the
+    plain raw slot (_iWakeupThread, -52) directly.  iRotateThreadReady-
+    Queue has no such fast path -- it always defers.
+    Two real, load-bearing lever fixes found by comparing against the
+    object:
+    (1) topThread's dispatch (cmd==0 -> WakeupThread, cmd==1 ->
+    RotateThreadReadyQueue, else -> kprintf the literal SCE typo
+    "## internel error in libkernl.a!\n") written as an if/else-if/
+    else chain compiled to a real content gap (28 ins vs the
+    reference's 30, wrong branch sense on top of it); rewriting the
+    identical logic as a switch statement over the same three cases
+    made it fully EXACT. Not a case of "gcc doesn't care how you write
+    it" -- this file is proof it sometimes does.
+    (2) InitThread's two failure guards (CreateSema<0, then
+    CreateThread<0) written as C's usual "if (error) return -1;" early-
+    return idiom cost 2 real instructions (52 vs the reference's 50)
+    and left every branch sense inverted vs the reference; rewriting
+    both as "if (success) { rest of function }" with a single shared
+    "return -1" tail -- matching this project's now-recurring "big
+    case as the if-arm becomes the fall-through" finding from
+    eeloadfile.o -- recovered the exact count, register/stack-slot
+    choices still residual but the branch topology now matches.
+    .data/.rodata/.bss all EXACT (4B/34B/1036B) -- the .bss ordering
+    (stack[1024] first, then the {cmd,id} struct, then the semaphore
+    id) needed matching the reference's static declaration order
+    exactly, the same lesson iopheap.o's aligned-array ordering
+    already taught: gcc lays out file-scope statics in source order,
+    not by size or type.
+    Landed 2/4 functions fully EXACT (topThread, iRotateThreadReady-
+    Queue); InitThread hits the reference's exact instruction count
+    with only register/stack-slot residuals; iWakeupThread carries a
+    real but well-understood 2-instruction gap tied to the shared
+    _fs_sc1() syscall helper: gcc can't prove the raw syscall's inline
+    asm leaves $a0 (tid) unclobbered across the call, so it saves a
+    copy in $t0 before issuing the -47 probe even though the reference
+    trusts the EE kernel ABI to leave a0 alone -- fixable only by
+    giving _fs_sc1 a per-callsite no-clobber contract, which risks
+    every other already-landed byte-exact user of that shared helper,
+    so left as a documented residual rather than touched.
+    klib.c's own shipped-name count dropped from 128 to 114 (14 names
+    removed across both branches: the 12 real+i-variant Intc/Dmac/
+    Alarm names to intr.c, iRotateThreadReadyQueue/iWakeupThread to
+    thread.c); RotateThreadReadyQueue/WakeupThread/CancelWakeupThread/
+    iCancelWakeupThread are unaffected carryovers and stay in klib.c
+    unchanged, confirmed directly from 2.0's klib.o symbol table (both
+    names still raw syscall slots 43/51, unchanged from 1.0).  Added
+    five new tiny raw-syscall members this session needed that didn't
+    already exist (_SetAlarm/_ReleaseAlarm/_iSetAlarm/_iReleaseAlarm/
+    _iRotateThreadReadyQueue) alongside the eight (_EnableIntc/
+    _DisableIntc/_EnableDmac/_DisableDmac/_iEnableIntc/_iDisableIntc/
+    _iEnableDmac/_iDisableDmac) plus _iWakeupThread that turned out to
+    already be sitting in the tree from a much earlier session, already
+    byte-verified against the correct syscall numbers -- confirming
+    that scaffolding was reliable before building on top of it.
+    make libs builds both libkernl.a and libkernl_sky.a clean, no
+    duplicate symbols (checked directly: every one of the 20+ names
+    touched this session resolves to exactly one T definition in the
+    archive), no new undefined symbols, zero warnings on the parity
+    compiler (990721) and freesce's own installed toolchain, hardware
+    and -DFREESCE_SKY_STUBS builds of both new members (SKY stubs are
+    plain no-ops for all five real names, matching EnableInt.c's
+    established "a real `ei` on the taken path is unsafe on the SKY
+    sim" reasoning already applied to cache.c).

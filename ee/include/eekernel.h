@@ -243,6 +243,10 @@ uint32_t iGetCop0(int reg);
  *  Threads							      *
  * ------------------------------------------------------------------ */
 
+/* 2.0+: lazily-callable bootstrap for the helper thread iWakeupThread/
+ * iRotateThreadReadyQueue defer to (see thread.c) -- not part of
+ * crt0's boot sequence, an application-callable entry point. */
+int  InitThread(void);
 int  CreateThread(struct ThreadParam *param);
 int  DeleteThread(int tid);
 int  StartThread(int tid, void *arg);

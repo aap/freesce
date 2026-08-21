@@ -149,11 +149,16 @@ int _EnableIntc(int intc);
 int _DisableIntc(int intc);
 int _EnableDmac(int dmac);
 int _DisableDmac(int dmac);
+int _SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg);
+int _ReleaseAlarm(int id);
 int _iEnableIntc(int intc);
 int _iDisableIntc(int intc);
 int _iEnableDmac(int dmac);
 int _iDisableDmac(int dmac);
+int _iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg);
+int _iReleaseAlarm(int id);
 int _iWakeupThread(int tid);
+int _iRotateThreadReadyQueue(int prio);
 
 /* Top of the heap the kernel gave us; sbrk() may not pass it. */
 void *EndOfHeap(void);

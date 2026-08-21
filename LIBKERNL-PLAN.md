@@ -8,7 +8,7 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  7 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  9 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -23,29 +23,39 @@ method, decisions.  Update as members land.
   DIntr-shaped bracket), `glue.o` (landed 2026-08-21, fourth
   carryover: `VSyncSleepThread` is gone, `VSync2` moves in from a
   since-corrected `VSync2.c`, `sbrk` now queries `EndOfHeap()` under
-  the same verified-disable bracket), and `filestub.o` (landed
+  the same verified-disable bracket), `filestub.o` (landed
   2026-08-21, fifth carryover and the biggest single-member landing
   since eeloadfile.o: absorbs `eestub.o`'s entire device-dispatch role
   -- now retired -- into a flat 8-fn `sce*` family with no more device
   table, a 16-byte `Iob` down from 1.0's 36, and its own eeloadfile.o-
-  shaped version handshake).  The other 10 (4 carryovers that need a
-  full rebuild at 2.0's shape + 5 new members + 1 empty placeholder)
-  are NOT started.  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5"
-  below.
+  shaped version handshake), `intr.o` (landed 2026-08-21, sixth,
+  brand new: `EnableIntc`/`DisableIntc`/`EnableDmac`/`DisableDmac`/
+  `SetAlarm`/`ReleaseAlarm` and their six i-variants move out of
+  klib.o's raw syscall table into real DIntr/EIntr-bracketed
+  wrappers), and `thread.o` (landed 2026-08-21, seventh, brand new:
+  `InitThread` lazily creates a dedicated helper thread that
+  `iWakeupThread`/`iRotateThreadReadyQueue` -- also moved out of
+  klib.o -- defer real thread-context work to).  The other 8 (2
+  carryovers that still need a full rebuild at 2.0's shape + 5 new
+  members + 1 empty placeholder) are NOT started.  Detail: "STATUS
+  TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
   build from 1.0-vintage klib/kprintf/sifcmd/sifrpc (all still the
   members LANDED under the 1.0 milestone, klib.c now minus its old
-  SyncDCache/iSyncDCache syscall slots) plus seven 2.0-vintage
-  members: `eeloadfile.o` (replacing 1.0's `eeloadelf.o`, plus its
-  link-completeness shim `klibinfo20.c`), `cache.o` (new at 2.0, no
-  1.0 file to replace), `filestub.o` (rebuilt in place, absorbing
-  1.0's `eestub.o` -- now retired -- along the way), and
-  `iopheap.o`/`deci2.o`/`tty.o`/`glue.o` (all four rebuilt in place,
-  same member name both vintages). This is safe because the SIF RPC
-  ABI didn't change between 1.0 and 2.0 — see the mix column in the
-  2.0 status table for exactly which vintage each currently-built
-  member is.
+  SyncDCache/iSyncDCache syscall slots *and* minus the 12 Intc/Dmac/
+  Alarm names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
+  supersede) plus nine 2.0-vintage members: `eeloadfile.o` (replacing
+  1.0's `eeloadelf.o`, plus its link-completeness shim
+  `klibinfo20.c`), `cache.o` (new at 2.0, no 1.0 file to replace),
+  `filestub.o` (rebuilt in place, absorbing 1.0's `eestub.o` -- now
+  retired -- along the way), `intr.o`/`thread.o` (both new at 2.0, no
+  1.0 file to replace, each superseding a slice of klib.o's raw
+  syscall table with real logic), and `iopheap.o`/`deci2.o`/`tty.o`/
+  `glue.o` (all four rebuilt in place, same member name both
+  vintages). This is safe because the SIF RPC ABI didn't change
+  between 1.0 and 2.0 — see the mix column in the 2.0 status table
+  for exactly which vintage each currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
   of the 10 remaining 2.0 members if 2.0-specific byte-parity becomes
   a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
@@ -133,7 +143,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 |-------------|------------------------------------|----------------|------------|
 | eeloadfile.o | renamed+grown from eeloadelf.o (1->7 fns) | **LANDED 2026-08-21** — see "Milestone 1.5 eeloadfile.o RESULTS" below | 2.0 |
 | cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | **LANDED 2026-08-21** — see "Milestone 1.5 cache.o RESULTS" below | 2.0 |
-| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (drops InitMainThread/InitHeap/InitSys/EnableInt/DIntr/EIntr from the raw syscall table — moves to intr.o/thread.o) | not started | 1.0 minus SyncDCache/iSyncDCache (moved to cache.o) |
+| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (real diff is much bigger than the intr.o/thread.o split alone: 2.0 also adds AddDmacHandler2/AddIntcHandler2/Enable-DisableDmacHandler/EnableIntcHandler/EndOfHeap/ExecOSD/ExecPS2/GetGsHParam/GetGsVParam/GetOsdConfigParam(2)/LoadExecPS2/SetGsHParam/SetGsVParam/SetOsdConfigParam(2)/SetPgifHandler/SetVSyncFlag/iGsGetIMR/iGsPutIMR/isceSifDmaStat/sceSifStopDma and drops ChangeThreadStack/Exec/ForceRead/ForceWrite/Load/SetHeap -- full diff confirmed via `ee-nm` against both real objects, not yet fully scoped as its own task) | not started (full member) — but 14 of its raw syscall names (the 12 Intc/Dmac/Alarm names + iRotateThreadReadyQueue/iWakeupThread) are already superseded piecemeal by intr.o/thread.o, see those RESULTS sections | 1.0 minus SyncDCache/iSyncDCache (cache.o) minus the 14 intr.o/thread.o names (114 of 130 names now shipped from klib.c) |
 | glue.o      | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 13/17 byte-exact, see "Milestone 1.5 glue.o RESULTS" below | 2.0 |
 | deci2.o     | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 10/10 byte-exact, see "Milestone 1.5 deci2.o RESULTS" below | 2.0 |
 | tty.o       | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 3/7 byte-exact, see "Milestone 1.5 tty.o RESULTS" below | 2.0 |
@@ -142,8 +152,8 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | **LANDED 2026-08-21** — 3/12 byte-exact, see "Milestone 1.5 filestub.o RESULTS" below | 2.0 |
 | iopheap.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — see "Milestone 1.5 iopheap.o RESULTS" below | 2.0 |
-| intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | not started | n/a (freesce's own per-function 1.0-shaped files fill these names today, see klib.o's row in the 1.0 table) |
-| thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | not started | n/a |
+| intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | **LANDED 2026-08-21** — 6/12 byte-exact (all six i-variants), see "Milestone 1.5 intr.o + thread.o RESULTS" below | 2.0 |
+| thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | **LANDED 2026-08-21** — 2/4 byte-exact, see "Milestone 1.5 intr.o + thread.o RESULTS" below | 2.0 |
 | tlbfunc.o   | NEW — TLB entry manipulation + ExpandScratchPad + SetDebugHandler | not started | n/a |
 | tlbtrap.o   | NEW — kDebugException/kExitTLBHandler/kTLBException/xlaunch (TLB exception vectors) | not started | n/a |
 | iopreset.o  | NEW — rewrite (not rename) of eestub's IOP-facing half: sceSifRebootIop/ResetIop/SyncIop/IsAliveIop | not started | n/a |
@@ -213,13 +223,25 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          8-fn sce* family, no more device table, a 16-byte Iob down
          from 1.0's 36, and its own eeloadfile.o-shaped version
          handshake -- DONE 2026-08-21, 3/12 byte-exact, see "Milestone
-         1.5 filestub.o RESULTS" below.  Current per-member status for
-         all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone
-         1.5" above.  The other 10 members stay out of scope for now;
-         1.0-vintage klib/kprintf/sifcmd/sifrpc mix fine with
+         1.5 filestub.o RESULTS" below.  Sixth and seventh members the
+         same session: intr.o and thread.o, both brand new at 2.0 (no
+         1.0 equivalent) and both peeling names off klib.o's raw
+         syscall table the same way cache.o did for SyncDCache/
+         iSyncDCache -- intr.o takes Enable/DisableIntc/Dmac + Set/
+         ReleaseAlarm and their six i-variants (DIntr/EIntr-bracketed
+         real wrappers around the renamed raw slots); thread.o takes
+         iRotateThreadReadyQueue/iWakeupThread (deferred to a lazily-
+         created helper thread) and adds InitThread, a genuinely new
+         public entry point -- DONE 2026-08-21, 6/12 and 2/4 byte-exact
+         respectively, see "Milestone 1.5 intr.o + thread.o RESULTS"
+         below.  Current per-member status for all 17 real 2.0
+         members: "STATUS TABLE — SDK 2.0 / Milestone 1.5" above.  The
+         other 8 members stay out of scope for now; 1.0-vintage klib/
+         kprintf/sifcmd/sifrpc (klib.c now missing 14 more names than
+         its 1.0 landing, see its own table row) mix fine with
          2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
-         glue.o/filestub.o since the SIF RPC ABI didn't change between
-         1.0 and 2.0.
+         glue.o/filestub.o/intr.o/thread.o since the SIF RPC ABI didn't
+         change between 1.0 and 2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -1017,3 +1039,171 @@ no SKY guard, on an already-shipped file, so the precedent carries
 over rather than needing new justification). `Makefile`'s
 `kernl-check` line repointed from `PARITYREF` (1.0) to `PARITYREF20`
 (2.0), and the `eestub.o` check line removed entirely.
+
+## Milestone 1.5 intr.o + thread.o RESULTS (landed 2026-08-21)
+
+Sixth and seventh members landed this session, and the first pass to
+touch `klib.c` a *second* time (the first was `cache.o` superseding
+`SyncDCache`/`iSyncDCache`).  Both are brand new at 2.0 -- no 1.0
+equivalent exists for either name -- and both peel a slice of names
+out of `klib.o`'s raw syscall table into real logic, the same shape
+of change as `cache.o`'s but applied twice more.
+
+**`intr.o`**: `ee/src/lib/kernl/intr.c`.  `EnableIntc`/`DisableIntc`/
+`EnableDmac`/`DisableDmac`/`SetAlarm`/`ReleaseAlarm` and their six
+i-variants move out of `klib.o`'s raw syscall table (same slot
+numbers as 1.0: 20-25 thread-context, -26..-31 interrupt-context,
+confirmed directly from the DTL-S12010 object) into real wrapper
+functions.  The six thread-context wrappers bracket the renamed raw
+slot (now `_EnableIntc` etc., each its own tiny `KERNLFUNCS` member)
+in a fully inlined DIntr/EIntr-shaped critical section -- confirmed
+from the reference's `.rel.text`: zero external relocations besides
+the six raw syscalls, so (like `cache.o`) it cannot be routed through
+a shared `DIntr()`/`EIntr()` call.  The six i-variants are trivial:
+call the renamed interrupt-context raw slot, one `sync`, return.
+
+Landed 6/12 functions fully **EXACT** (all six i-variants); the six
+real thread-context wrappers hit the reference's *exact* instruction
+count every time (26/26 or 28/28), carrying only one register-
+allocation residual repeated identically in all six: the reference
+writes the initial `mfc0 $s0,$12` (Status) result straight into the
+callee-saved register it needs to survive the call, ours routes it
+through a scratch register first.  Tried the same "bundle the mfc0
+and the mask into one atomic asm block" fix that closed this exact
+gap for `cache.o`'s `TagLo` read, specifically *because* `cache.o`'s
+own findings already flagged that the identical trick made its
+*Status* read (the same COP0 register intr.o reads here) measurably
+*worse* -- confirmed the precedent still holds rather than assuming
+it without re-checking: bundling made every one of intr.o's six
+functions worse too, so reverted after one honest attempt, per this
+tree's established bar.  One real source-order finding: the reference
+orders the six thread-context wrappers `DisableIntc`/`EnableIntc`/
+`DisableDmac`/`EnableDmac`/`SetAlarm`/`ReleaseAlarm` (Disable before
+Enable) but the six i-variants `iEnableIntc`/`iDisableIntc`/...
+(Enable before Disable) -- a real asymmetry, not a copy-paste slip;
+matching it exactly (rather than a uniform order either way) was
+needed before `memberdiff.py`'s relocation-target labels (`jal 0
+<X>`) stopped producing spurious same-function-different-label noise
+for every sibling function in the file.
+
+**`thread.o`**: `ee/src/lib/kernl/thread.c`.  `InitThread()` lazily
+creates one dedicated helper thread (`topThread`, initial priority 0
+then raised to 1, running on a static 1024-byte stack) whose only job
+is calling `WakeupThread()`/`RotateThreadReadyQueue()` in real thread
+context on behalf of `iWakeupThread`/`iRotateThreadReadyQueue`, which
+move out of klib.o's raw table the same way intr.o's six did --
+except these two only ever had interrupt-context raw slots at 1.0
+(-44/-52), no thread-context equivalent ever existed for either name.
+Interrupt context can't safely run those two calls directly (they may
+reschedule), so both wrappers write a one-shot `{cmd, id}` command
+into a shared static struct and `iSignalSema()` `topThread`'s
+semaphore instead of calling through.  `iWakeupThread` additionally
+has a fast path the object reveals but names nowhere: it first issues
+an undocumented raw interrupt syscall at slot -47 (no `klib.o` wrapper
+name claims that slot; called directly inline via `_fs_sc1`, not
+through a named stub) passing the target tid, and only takes the
+defer-to-`topThread` path when that syscall's result equals the tid
+unchanged; otherwise it falls back to the plain raw slot
+(`_iWakeupThread`, -52) directly with that same tid.
+`iRotateThreadReadyQueue` has no such fast path -- it always defers.
+
+Two real, load-bearing source-shape fixes found by comparing against
+the object function-by-function:
+
+1. **`topThread`'s three-way dispatch needed a `switch`, not an
+   if/else-if/else.** The dispatch (`cmd==0` -> `WakeupThread`,
+   `cmd==1` -> `RotateThreadReadyQueue`, else -> `kprintf` the literal
+   SCE typo `"## internel error in libkernl.a!\n"`, recovered verbatim
+   from `.rodata`) written as `if (cmd==0) ... else if (cmd==1) ...
+   else ...` compiled to a real content gap against the reference (28
+   ins vs 30, and the wrong branch sense on the first test besides).
+   Rewriting the identical three-case logic as a `switch` statement
+   made it fully **EXACT** (30/30).  Consistent with this tree's
+   growing evidence that gcc 2.9's statement-level choices are not
+   just a style preference -- proof once again that "how you spell an
+   equivalent conditional" is sometimes the actual lever, not a red
+   herring.
+2. **`InitThread`'s two failure guards needed "if (success) { rest of
+   function }" instead of C's usual "if (error) return -1;" early-
+   return idiom.** The early-return spelling (guard the `CreateSema`
+   result, guard the `CreateThread` result, each with its own early
+   `return -1`) cost 2 real instructions (52 vs the reference's 50)
+   and left every branch's sense inverted vs the reference besides.
+   Rewriting both guards as "if (success) { ... continue ... }" with
+   ONE shared `return -1` tail at the very end of the function --
+   matching the reference's own single shared error-tail target,
+   confirmed from its disassembly -- recovered the exact instruction
+   count (50/50); the "big case belongs in the `if`-arm so it becomes
+   the fall-through block" finding from `eeloadfile.o`'s
+   `sceSifLoadModuleBuffer` applies just as much to a chain of guard
+   clauses as it did to that function's size-based branch, which is
+   worth remembering the next time a guard-clause function shows an
+   instruction-count gap.  Register/stack-slot allocation choices
+   inside the now-correctly-shaped function are still a residual.
+
+`.data`/`.rodata`/`.bss` all **EXACT** (4B / 34B / 1036B).  The `.bss`
+layout needed `stack[1024]` declared *first*, then the `{cmd, id}`
+struct, then the semaphore-id `int`, matching the reference's actual
+memory order (`stack.6`@0, the struct@0x400, the semaphore id@0x408)
+-- the first declaration order tried (semaphore id, then struct, then
+stack) put the 1024-byte stack array *last* in `.bss` and came out 4
+bytes oversized in total, the same "gcc lays out file-scope statics in
+source declaration order, not by size" lesson `iopheap.o`'s aligned-
+array ordering already taught, now confirmed a second time on a
+completely different member.
+
+Landed 2/4 functions fully **EXACT** (`topThread`,
+`iRotateThreadReadyQueue`); `InitThread` hits the reference's exact
+instruction count with only register/stack-slot residuals (see fix
+#2 above); `iWakeupThread` carries a real but well-understood
+2-instruction gap (32 vs 30) tied to the shared `_fs_sc1()` syscall
+helper in `libkernl.h`: gcc cannot prove the raw syscall's inline asm
+leaves `$a0` (the `tid` parameter) unclobbered across the call --
+`_fs_sc1`'s asm only lists `tid` as an *input*, so once consumed the
+compiler must conservatively assume it may have changed -- so it
+saves a copy in `$t0` before issuing the -47 probe, where the
+reference trusts the EE kernel ABI (a `syscall` instruction, unlike a
+`jal`, doesn't clobber `$a0`) to leave it alone.  Fixable only by
+giving `_fs_sc1` a per-call-site no-clobber contract, which risks
+every other already-landed byte-exact caller of that shared helper
+throughout the tree -- left as a documented residual rather than
+touched, consistent with this tree's policy of not chasing a register/
+scheduling gap once it traces to shared, already-proven infrastructure
+rather than this member's own source shape.
+
+`klib.c`'s own shipped-name count dropped from 128 to 114 (14 names
+removed across both branches: the 12 real+i-variant Intc/Dmac/Alarm
+names to `intr.c`, `iRotateThreadReadyQueue`/`iWakeupThread` to
+`thread.c`).  `RotateThreadReadyQueue`/`WakeupThread`/
+`CancelWakeupThread`/`iCancelWakeupThread` are unaffected carryovers
+and stay in `klib.c` unchanged -- confirmed directly from 2.0's
+`klib.o` symbol table (slots 43/51/53/-54 respectively, unchanged
+from 1.0).  Needed five new tiny raw-syscall member files this
+session that didn't already exist (`_SetAlarm.c`/`_ReleaseAlarm.c`/
+`_iSetAlarm.c`/`_iReleaseAlarm.c`/`_iRotateThreadReadyQueue.c`)
+alongside eight (`_EnableIntc`/`_DisableIntc`/`_EnableDmac`/
+`_DisableDmac`/`_iEnableIntc`/`_iDisableIntc`/`_iEnableDmac`/
+`_iDisableDmac`) plus `_iWakeupThread` that turned out to already be
+sitting in the tree from a much earlier session (before this
+project's current careful-RE methodology existed, part of the
+original repo import) -- checked each one's syscall number directly
+against the real DTL-S12010 object before trusting it, and all nine
+were already byte-correct.  `eekernel.h` gained `InitThread`'s
+declaration (genuinely missing -- it's not part of crt0's boot
+sequence, an application-callable entry point instead) and
+`libkernl.h` gained `_SetAlarm`/`_ReleaseAlarm`/`_iSetAlarm`/
+`_iReleaseAlarm`/`_iRotateThreadReadyQueue` prototypes alongside the
+already-present Intc/Dmac ones.
+
+`make libs` builds both `libkernl.a` and `libkernl_sky.a` clean, no
+duplicate symbols (checked directly: every name touched this session
+resolves to exactly one `T` definition in the archive, both flavours),
+no new undefined symbols, zero warnings on the parity compiler
+(990721) and freesce's own installed toolchain, hardware and
+`-DFREESCE_SKY_STUBS` builds of both new members (SKY stubs are plain
+no-ops for all names in both files, matching `EnableInt.c`'s
+established "a real `ei` on the taken path is unsafe on the SKY sim"
+reasoning already applied to `cache.o`'s SKY branch).  No regressions
+in any other member's `memberdiff.py` score (re-ran the full
+`kernl-check` suite, every previously-landed member's exact-function
+count is unchanged).
