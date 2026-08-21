@@ -1,7 +1,31 @@
-# LIBKERNL — reconstruction plan (1.0-first)
+# LIBKERNL — reconstruction plan (1.0-first, then diff-forward)
 
 Agreed with aap 2026-08-16.  This file is the tracker: per-member status,
 method, decisions.  Update as members land.
+
+## Current state (read this first)
+
+- **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
+  integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
+- **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
+  1 of 17 real members reconstructed at 2.0 vintage
+  (`eeloadfile.o`, landed 2026-08-21, unblocking librw's
+  `sceSifLoadModule`).  The other 16 (9 carryovers that need a full
+  rebuild at 2.0's shape + 6 new members + 1 empty placeholder) are
+  NOT started.  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5" below.
+- **What freesce actually ships today is a deliberate vintage mix**,
+  not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
+  build from 1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/
+  filestub/iopheap (all still the members LANDED under the 1.0
+  milestone) plus one 2.0-vintage `eeloadfile.o` (replacing 1.0's
+  `eeloadelf.o`) and its link-completeness shim `klibinfo20.c`.  This
+  is safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
+  see the mix column in the 2.0 status table for exactly which vintage
+  each currently-built member is.
+- **Next real milestone-forward work** is either (a) picking off more
+  of the 16 remaining 2.0 members if 2.0-specific byte-parity becomes
+  a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
+  diff-forward).  Neither has started; see "Work order" below.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -55,7 +79,7 @@ the Makefile comment by the per-object rule).  Everything else must
 stay at ZERO warnings; the zero-warnings check is on the build log
 minus eestub.c.
 
-## STATUS TABLE (1.0 = 12 members, all -G0, flags 0x20924001)
+## STATUS TABLE — SDK 1.0 (12 members, DONE, all -G0, flags 0x20924001)
 
 | member      | size  | symbols (1.0)                          | status |
 |-------------|-------|-----------------------------------------|--------|
@@ -71,6 +95,37 @@ minus eestub.c.
 | padstub.o   | 2972  | pad_init pad_open pad_close pad_read pad_ioctl -- the "pads"/"pad" backend over the SIF pad server (0x80000002): bind+spin init, RPC open/close (fnos from dev+0x1c/0x24), 24B uncached pad-state copy, ioctl cmd 1 = uncached addr | LANDED 2026-08-16 -- 4/5 byte-exact (pad_open/close/read/ioctl); pad_init = 0.83 (the delay-spin's loop rotation: the ref carries two nops -- label/loop alignment -- and hoists the first decrement; semantics identical). bss/.rodata exact incl. "bind errr\n" as of the 2026-08-16 review round (_open_data was declared u_int[10]/40B, ref is 8B; fixed to [2]). |
 | eeloadelf.o | 2148  | sceSifLoadElf ONLY (2.4's eeloadfile.o = 12 fns) | LANDED 2026-08-16 -- 0/1 exact: the single function is structural (86 vs 87 ins, 0.73 -- register allocation + the ref's sll-24 byte-compare idiom vs our beqz); the bind/spin/copy/RPC flow all verified. .data/.bss/.rodata exact (_le_bind=-1, _le_data 264B, cd@0x108); re-confirmed by the 2026-08-16 review round (only member of the five with no bss-size issue, alongside eestub.o). |
 | iopheap.o   | 3488  | sceSifAllocIopHeap sceSifFreeIopHeap sceSifInitIopHeap sceSifLoadIopHeap (2.4's has 11) | LANDED 2026-08-16 -- 2/4 byte-exact (Alloc/Free); Init 0.96; Load 0.53 (the copy loop + the frame/allocation; the do-while spelling is the right shape). bss/data/rodata exact as of the 2026-08-16 review round: cd@0, rdata@0x40 (aligned 64), _aih_data@0x80 (aligned 64), _fih_data@0x90, _lih_data@0xa0, size 260B (was mis-declared 264B); "iop heapinit\n"/"bind errr\n"/"iop heap init exit \n"/"name %s nsize %d\n". |
+
+## STATUS TABLE — SDK 2.0 / Milestone 1.5 (17 members, flags 0x20924001)
+
+Reference: DTL-S12010 (Aug 2000 disc), `ar t .../libkernl.a`.  "role"
+is relative to the 1.0 archive; "shipped as" is what freesce's own
+`libkernl.a`/`libkernl_sky.a` actually links today for that slot,
+since freesce ships a deliberate 1.0/2.0 mix (see "Current state"
+above) rather than requiring the whole milestone to land at once.
+Full per-member diff/rationale in "Milestone 1.5 findings" below.
+
+| member      | role                              | status         | shipped as |
+|-------------|------------------------------------|----------------|------------|
+| eeloadfile.o | renamed+grown from eeloadelf.o (1->7 fns) | **LANDED 2026-08-21** — see "Milestone 1.5 eeloadfile.o RESULTS" below | 2.0 |
+| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (drops InitMainThread/InitHeap/InitSys/EnableInt/DIntr/EIntr from the raw syscall table — moves to intr.o/thread.o) | not started | 1.0 |
+| glue.o      | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| deci2.o     | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| tty.o       | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| kprintf.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| sifcmd.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | not started | 1.0 (9-fn `fs_*` core) |
+| iopheap.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | not started | n/a (freesce has no equivalent yet) |
+| intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | not started | n/a (freesce's own per-function 1.0-shaped files fill these names today, see klib.o's row in the 1.0 table) |
+| thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | not started | n/a |
+| tlbfunc.o   | NEW — TLB entry manipulation + ExpandScratchPad + SetDebugHandler | not started | n/a |
+| tlbtrap.o   | NEW — kDebugException/kExitTLBHandler/kTLBException/xlaunch (TLB exception vectors) | not started | n/a |
+| iopreset.o  | NEW — rewrite (not rename) of eestub's IOP-facing half: sceSifRebootIop/ResetIop/SyncIop/IsAliveIop | not started | n/a |
+| iopinfo.o   | NEW but genuinely EMPTY compilation unit (0-byte .text/.data/.bss, archive placeholder) | **not needed** — nothing to reconstruct | n/a |
+| eestub.o    | GONE at 2.0 (sim-backend stub folded into filestub's grown `sce*` family) | n/a — retired concept, not a task | 1.0 (still shipped; only path to a `sce*` family until filestub.o is rebuilt) |
+| padstub.o   | GONE at 2.0 (pad-backend stub, no replacement identified yet) | n/a — retired concept, not a task | 1.0 (still shipped) |
 
 ## Work order
 
@@ -101,11 +156,12 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          17-member milestone): reconstruct eeloadfile.o alone, replacing
          eeloadelf.c -- see "Milestone 1.5 findings" below for the full
          member diff and the eeloadfile.o disassembly.  DONE 2026-08-21,
-         see "Milestone 1.5 eeloadfile.o RESULTS" below.  The other 8
-         carryovers + 6 new members stay out of scope for now;
-         1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/filestub/
-         iopheap mix fine with a 2.0-vintage eeloadfile.o since the SIF
-         RPC ABI didn't change between them.
+         see "Milestone 1.5 eeloadfile.o RESULTS" below.  Current
+         per-member status for all 17 real 2.0 members: "STATUS TABLE —
+         SDK 2.0 / Milestone 1.5" above.  The other 16 members stay out
+         of scope for now; 1.0-vintage klib/glue/deci2/tty/kprintf/
+         sifcmd/sifrpc/filestub/iopheap mix fine with a 2.0-vintage
+         eeloadfile.o since the SIF RPC ABI didn't change between them.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
