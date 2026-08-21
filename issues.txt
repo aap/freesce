@@ -1042,3 +1042,39 @@ robustness gaps in the verification tooling, not yet fixed.
     (hardware) branch only, keeping the SKY build (which fails every
     sceDeci2Open with DECI2_ERR_NOROUTE, unchanged from 1.0) free of
     an unused-static warning.
+
+#26 tty.o RECONSTRUCTED for SDK 2.0: third carryover member, diffed
+    forward from the already-landed 1.0 tty.c. Only 4 of 7 functions
+    changed size (sceTtyHandler +6 instructions, sceTtyWrite +8,
+    sceTtyRead +2, sceTtyInit unchanged); the three Queue* helpers
+    stayed byte-identical.
+    The one clear behavioural change, in sceTtyWrite: 1.0 disables
+    interrupts with a bare unconditional `di` (no diei.o/DIntr yet at
+    1.0, see #15). 2.0 spins `di; sync.p; mfc0 $v0,$12; and
+    $v0,$v0,mask; retry if still set` -- the exact same DIntr-shaped
+    verified-disable idiom this session already landed inlined in
+    cache.c's SyncDCache/InvalidDCache (confirmed inlined here too,
+    not a call: no new relocation to DIntr). The `ei` at the end stays
+    a bare unverified instruction, same asymmetry DIntr.c/EIntr.c
+    already document.
+    sceTtyRead and sceTtyHandler also changed size, but no additional
+    behavioural difference was found in either -- both trace to the
+    same register-allocation/scheduling residual class already
+    accepted for these two functions at 1.0's own landing (neither
+    was byte-exact even there). One pattern worth naming: 2.0 does not
+    hoist the '\n'/'\r' character constants into persistent registers
+    the way 1.0's reference does, in both functions -- plausibly a
+    knock-on effect of sceTtyWrite's new verify-loop increasing
+    register pressure, not a source change (the C comparisons are
+    unchanged from 1.0).
+    Result: 3/7 functions EXACT (QueueInit, QueuePeekWriteDone,
+    QueuePeekReadDone -- same count as 1.0's own landing for this
+    file). The other 4 carry residuals in the same accepted class 1.0
+    already established here, instruction counts close throughout
+    (98/102, 78/84, 51/48, 48/47). .rodata/.bss both EXACT. Not chased
+    further, consistent with how much rework 1.0's own version of this
+    file already needed.
+    tty.c unchanged in KERNLFUNCS (same member name both vintages);
+    Makefile's kernl-check line repointed from PARITYREF (1.0) to
+    PARITYREF20 (2.0). Zero warnings on all three toolchains, both
+    hardware and -DFREESCE_SKY_STUBS builds.

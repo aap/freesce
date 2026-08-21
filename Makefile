@@ -524,7 +524,7 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF20)/cache.o ee/src/lib/kernl/cache.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/iopheap.o ee/src/lib/kernl/iopheap.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/filestub.o ee/src/lib/kernl/filestub.c
-	python3 scripts/memberdiff.py $(PARITYREF)/tty.o ee/src/lib/kernl/tty.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/tty.o ee/src/lib/kernl/tty.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/glue.o ee/src/lib/kernl/glue.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include

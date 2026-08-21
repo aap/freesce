@@ -18,8 +18,10 @@
  * behind the EE's back, so the D-cache must not be allowed to hold a stale
  * copy.  That is also why sceTtyInit() flushes the cache first.
  *
- * Reconstructed from SCE's tty.o.  Two behaviours worth pointing out
- * because they are not obvious and are deliberate:
+ * Reconstructed from SCE's tty.o (2.0/DTL-S12010; carryover member,
+ * 4/7 functions changed from 1.0 -- see LIBKERNL-PLAN.md's Milestone
+ * 1.5 tty.o RESULTS).  Two behaviours worth pointing out because they
+ * are not obvious and are deliberate:
  *
  *   - sceTtyWrite() turns '\n' into "\r\n" but counts the '\r' against the
  *     256-byte packet limit, so a buffer full of newlines transfers only
@@ -264,10 +266,14 @@ sceTtyWrite(const void *buf, unsigned int len)
 
 	if(ti->busy)
 		return -1;		/* the previous packet is still going */
-	/* 1.0 has no separate DIntr()/EIntr() objects yet (see diei.o's
-	 * absence from the member list): the disable is inline and
-	 * unconditional, same idiom as eestub.c's sceOpen. */
-	__asm__("di");
+	/* 2.0 verifies the disable actually took hold before proceeding
+	 * (di does not take effect until the pipeline drains -- see
+	 * DIntr.c) instead of 1.0's unconditional single `di` (no diei.o
+	 * yet at 1.0); inlined here rather than a DIntr() call, same idiom
+	 * cache.c's SyncDCache/InvalidDCache use. */
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
 
 	w = (TtyPacket *)UNCACHED(wbuf);
 	ti->busy = 1;
