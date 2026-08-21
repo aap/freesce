@@ -485,3 +485,95 @@ robustness gaps in the verification tooling, not yet fixed.
       return -1;` -- gcc's cross-jump merging only found the shared
       tail through the explicit goto, not the semantically identical
       nested-return form.
+
+--- libkernl 1.0, klib.o (2026-08-21) ---
+#18 klib.o RECONSTRUCTED: turns out to be a pure 130-entry syscall
+    table, not the complex thread/intr/cache/sema logic member the
+    tracker's stale row implied.  Every single function -- all 130,
+    verified by pattern-matching the disassembly, no exceptions -- is
+    exactly `li $v1,N; syscall; jr $ra; nop` (4 instructions, 16
+    bytes), differing only in N.  klib.c generated from the reference
+    object's own (address, name, syscall-number) table: 127/130
+    byte-exact, .data exact.  The 3 residuals (SetGsCrt, SetAlarm,
+    iSetAlarm) are the compiler inserting width-safety masking/shift
+    code for `short`/`uint16_t` parameters that eekernel.h's existing
+    prototypes require -- widening the parameter type to plain `int`
+    makes them byte-exact too, but conflicts with eekernel.h's own
+    declarations (a real header, not local to this file), so they were
+    left as documented residuals rather than fought further.
+    Findings:
+    - Confirms tty.o/glue.o's pattern at member scope: no
+      thread.o/intr.o/cache.o/diei.o exist yet in 1.0 -- their absence
+      from klib.o's symbol table is direct evidence, not inference
+      from what freesce happens to have implemented.
+    - Several SDK-familiar names are NOT what 1.0 calls that syscall
+      slot.  Slot 60 -- what later SDKs call InitMainThread -- exports
+      as "RFU060" ("reserved for future use") in 1.0's own symbol
+      table.  Freesce's existing InitMainThread.c (syscall 60) is
+      presumably correct for whatever SDK vintage it was reversed
+      from, just not 1.0's name for that slot; klib.c keeps the 1.0
+      name (RFU060) and does not touch InitMainThread.c.
+    - .data is 37 bytes holding ONE array (a single "versionID"
+      symbol, readelf -Ws) that is actually two NUL-separated C
+      strings back to back: "versionID:0.30:k0.6.0" then
+      "PsIIlibkernl100", with no final NUL (the array is sized to
+      exactly 37, leaving no room for the second string's implicit
+      terminator). The "0.30"/"k0.6.0"/"100" figures read like a
+      kernel/library/SDK build-version fingerprint, embedded in the
+      object but never read by any code in it.
+    - RFU000_FullReset (syscall 0) is the one function where the
+      shared _fs_sc0() helper doesn't reproduce the reference: gcc
+      compiles a literal 0 through the helper as `move $3,$zero'
+      rather than `li $3,0' (same value, different encoding), so it's
+      hand-written instead of routed through the helper.
+    - GsGetIMR/GsPutIMR must use the existing _fs_sc0_64/_fs_sc1_64
+      helpers (already in libkernl.h, just previously unused), not
+      the 32-bit ones -- using the 32-bit helper and casting to/from
+      uint64_t forces visible truncation/extension code the reference
+      doesn't have, since the syscall's own 64-bit register return
+      needs no conversion at all.
+    - Exit/ExitThread need care when absorbing: both are
+      `__attribute__((noreturn))` and, on SKY, halt the monitor
+      (`break 0x3ff,0x3f0`) rather than returning -- a generic
+      "raw syscall, nothing else" template silently turns the SKY
+      build's process/thread exit into a no-op that just returns.
+      klib.c's real-hardware bodies stay byte-exact (no defensive
+      loop after the syscall, matching the reference exactly, since
+      the syscall genuinely never returns); the SKY bodies keep the
+      halt.  A handful of other absorbed SKY stubs also needed their
+      original non-zero return values restored by hand (CreateSema/
+      DeleteSema/PollSema/SignalSema/WaitSema/iPollSema/iSignalSema/
+      sceSifDmaStat return -1, not 0 -- these are error-code
+      sentinels, and 0 would read as success; GetThreadId returns 1,
+      a fake single-thread id) -- caught by diffing each absorbed
+      file's ORIGINAL SKY-stub body against klib.c's generated one,
+      not just checking the syscall number matched.
+    Archive integration: 42 of klib.o's 130 names collided with
+    existing per-function files already in the tree.  29 were byte-
+    identical 1.0 syscalls (AddDmacHandler AddIntcHandler CreateSema
+    Deci2Call DeleteSema Exit ExitThread GetThreadId GsGetIMR GsPutIMR
+    PollSema RemoveDmacHandler RemoveIntcHandler SetGsCrt SetHeap
+    SignalSema SleepThread WaitSema WakeupThread iPollSema iSignalSema
+    isceSifSetDChain isceSifSetDma print sceSifDmaStat sceSifGetReg
+    sceSifSetDChain sceSifSetDma sceSifSetReg) and were absorbed: the
+    standalone files are deleted (git history has them).  13 were
+    genuinely different from 1.0 and must NOT be replaced by the raw
+    syscall: EnableIntc/DisableIntc/EnableDmac/DisableDmac (2.4-era
+    wraps the raw syscall with DIntr()/EIntr(), 1.0 doesn't),
+    SyncDCache/iFlushCache/iSyncDCache (do real work beyond a
+    syscall), iWakeupThread (real ring-buffer logic, only delegates
+    to the raw syscall on one path), and FlushCache (existing file
+    uses syscall 43/0x2b where 1.0's klib.o slot is 100 -- a genuine
+    syscall-table renumbering between SDK vintages, not a mistake in
+    either file).  Per aap (2026-08-21): the per-function split
+    existed for mix-and-match linking against SCE's own libkernl.a,
+    which isn't a live concern right now, and a future SKY build is
+    going to be its own separate library anyway -- so klib.c should
+    just be clean for hardware.  The 13 divergent files moved to
+    ee/src/lib/kernl/2.4-forward/ (not built, not in VPATH, its own
+    README.md) as reference for the Milestone 2 (2.4 diff-forward)
+    pass, which will need their real behaviour again.  klib.c is now
+    in KERNLFUNCS; both libkernl.a and libkernl_sky.a build clean and
+    fully self-resolve (verified via nm: every symbol either newlib/
+    SIF-RPC/kprintf-external, same set as before this member, or
+    defined somewhere in the archive).

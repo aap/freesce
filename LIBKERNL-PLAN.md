@@ -59,7 +59,7 @@ minus eestub.c.
 
 | member      | size  | symbols (1.0)                          | status |
 |-------------|-------|-----------------------------------------|--------|
-| klib.o      | 24235 | 130 T — the whole kernel API incl. thread/intr/cache/sema/SetAlarm/iWakeupThread (1.0 has NO separate thread.o/intr.o/cache.o/diei.o; no DIntr/EIntr/_iWakeupThread/InitThread yet) | PARTIAL — freesce's split files cover ~44 symbols (reversed vs 2.4/3.0.3); re-diff per function vs 1.0 |
+| klib.o      | 24235 | 130 T — turns out to be a PURE SYSCALL TABLE: all 130 entries are the identical 4-instruction `li $v1,N; syscall; jr $ra; nop`, nothing else (1.0 has NO separate thread.o/intr.o/cache.o/diei.o; no DIntr/EIntr/_iWakeupThread/InitThread yet -- confirmed by their absence from the 130-symbol table, not inferred) | LANDED 2026-08-21 — 127/130 byte-exact incl. .data (37B, a two-C-string version blob, "versionID:0.30:k0.6.0\0PsIIlibkernl100"); 3 residuals are compiler width-safety code for `short`/`uint16_t` params eekernel.h already declares (SetGsCrt, SetAlarm, iSetAlarm), not bugs. **Integrated into KERNLFUNCS/the shipped build.** 42 of its 130 names collided with existing per-function files: 29 were byte-identical 1.0 syscalls and were absorbed (files deleted, in git history); 13 had genuinely different, later-SDK behaviour (EnableIntc/DisableIntc/EnableDmac/DisableDmac wrap DIntr/EIntr, 1.0 doesn't; SyncDCache/iFlushCache/iSyncDCache/iWakeupThread do real work beyond a syscall; FlushCache's file used syscall 43 where 1.0's slot is 100) and moved to `ee/src/lib/kernl/2.4-forward/` -- not built, not in VPATH, reference material for the Milestone 2 diff-forward pass. Both `libkernl.a` and `libkernl_sky.a` build clean and fully self-resolved (no new undefined symbols beyond the pre-existing newlib/SIF-RPC/kprintf set). See issues.txt #18. |
 | glue.o      | 5068  | VSync VSyncSleepThread get_mem_info putnum close fstat getpid ioctl isatty kill lseek open read sbrk stat unlink write | LANDED 2026-08-21 — 17/17 byte-exact, .data exact, no .bss/.rodata (matches ref). Second 100% member after deci2.o. Absorbed 13 2.4-era per-function files (close/fstat/getpid/ioctl/isatty/kill/lseek/open/sbrk/stat/unlink/ttyglue/VSync -- all git-rm'd) into one glue.c; VSync2/SetVSyncFlag are a later addition and stay in VSync2.c, untouched. See issues.txt #17. |
 | deci2.o     | 3212  | kputs + 10 sceDeci2* (NO GrpOpen/GrpClose yet) | LANDED 2026-08-21 — 10/10 byte-exact, no .data/.bss/.rodata (ref has none either). Dropped GrpOpen/GrpClose (2.4+ addition, not in 1.0) and a wrong "4th word work-area" theory: sceDeci2Open's args[3] is never written in 1.0 -- it passes stack garbage to Deci2Call, no work-area allocation exists in the object at all. See issues.txt #16. |
 | tty.o       | 4600  | sceTtyInit sceTtyRead sceTtyWrite | RE-DIFFED 2026-08-21 — 3/7 byte-exact (QueueInit, QueuePeekWriteDone, QueuePeekReadDone); .rodata/.bss byte-exact. sceTtyHandler/sceTtyWrite/sceTtyRead/sceTtyInit structural (register alloc + scheduling). Two real bugs found+fixed: `socket` field needed `volatile` (dead-store-forwarding was eliding a reload the ref has); sceTtyWrite called 2.4-era DIntr()/EIntr() where 1.0 has raw unconditional `di`/`ei` (no diei.o yet, matches eestub.c's idiom). See issues.txt #15. |
@@ -76,9 +76,8 @@ minus eestub.c.
 
 Phase 0  memberdiff.py harness (build/score loop vs kernl10/) — DONE;
          record per-member 1.0-vs-2.4 function diffs (forward-pass map).
-Phase 1  stub/syscall class: klib.o's raw syscalls, eestub.o, padstub.o.
-         eestub.o and padstub.o = LANDED (see table). klib.o's raw
-         syscalls still open (it's the 130-symbol PARTIAL row).
+Phase 1  DONE. stub/syscall class: klib.o's raw syscalls, eestub.o,
+         padstub.o.  All three LANDED and integrated (see table).
 Phase 2  DONE. small C: eeloadelf.o, iopheap.o, deci2.o, glue.o = LANDED
          (see table). tty.o re-diffed 2026-08-21 (see table, issues.txt
          #15; not 100% but re-diffed and improved, same as eestub.o's

@@ -335,25 +335,28 @@ crt: $(CRTOBJS) $(CRTSKYOBJS)
 # The Makefile always builds the crt and libkernl objects alongside the
 # libraries; install both flavours (see `make install` / SDK layout).
 KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
-             FlushCache iFlushCache Exit ExitThread \
              DIntr EIntr \
              _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
-             EnableIntc DisableIntc EnableDmac DisableDmac \
-             iEnableIntc iDisableIntc iEnableDmac iDisableDmac \
-             AddIntcHandler AddIntcHandler2 RemoveIntcHandler \
-             AddDmacHandler AddDmacHandler2 RemoveDmacHandler \
-             SetGsCrt GsPutIMR GsGetIMR iGsPutIMR SetVSyncFlag \
-             VSync2 SyncDCache iSyncDCache \
-             EndOfHeap SetHeap print \
-             sceSifSetDma sceSifDmaStat isceSifSetDma isceSifDmaStat \
-             sceSifSetDChain isceSifSetDChain sceSifGetReg sceSifSetReg \
-             CreateSema DeleteSema SignalSema iSignalSema \
-             WaitSema PollSema iPollSema \
-             SleepThread WakeupThread iWakeupThread _iWakeupThread \
-             GetThreadId \
-             Deci2Call deci2 tty eestub padstub eeloadelf iopheap filestub \
-             glue
+             AddIntcHandler2 AddDmacHandler2 \
+             iGsPutIMR SetVSyncFlag VSync2 \
+             EndOfHeap _iWakeupThread \
+             deci2 tty eestub padstub eeloadelf iopheap filestub glue klib
+
+# 42 of klib.o's 130 names used to be separate per-function files here.
+# 29 were byte-identical 1.0 syscalls, absorbed into klib.c (deleted:
+# AddDmacHandler AddIntcHandler CreateSema Deci2Call DeleteSema Exit
+# ExitThread GetThreadId GsGetIMR GsPutIMR PollSema RemoveDmacHandler
+# RemoveIntcHandler SetGsCrt SetHeap SignalSema SleepThread WaitSema
+# WakeupThread iPollSema iSignalSema isceSifSetDChain isceSifSetDma
+# print sceSifDmaStat sceSifGetReg sceSifSetDChain sceSifSetDma
+# sceSifSetReg -- git history has them if needed).  13 have genuinely
+# different, later-SDK behaviour (DIntr/EIntr-wrapped Enable/Disable
+# Intc/Dmac, real-logic SyncDCache/iFlushCache/iSyncDCache/
+# iWakeupThread, differently-numbered FlushCache) and moved to
+# ee/src/lib/kernl/2.4-forward/ -- not built, not in VPATH, kept as
+# reference for the 2.4 diff-forward milestone.  See that directory's
+# README.md and issues.txt #18.
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
@@ -515,5 +518,6 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/tty.o ee/src/lib/kernl/tty.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/glue.o ee/src/lib/kernl/glue.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 
 .PHONY: all clean headers crt libs test check-irx kernl-check
