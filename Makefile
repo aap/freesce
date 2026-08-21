@@ -341,8 +341,8 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              AddIntcHandler2 AddDmacHandler2 \
              iGsPutIMR SetVSyncFlag VSync2 \
              EndOfHeap _iWakeupThread \
-             deci2 tty eestub padstub eeloadelf iopheap filestub glue klib \
-             sifcmd sifrpc kprintf
+             deci2 tty eestub padstub eeloadfile klibinfo20 iopheap filestub \
+             glue klib sifcmd sifrpc kprintf
 
 # 42 of klib.o's 130 names used to be separate per-function files here.
 # 29 were byte-identical 1.0 syscalls, absorbed into klib.c (deleted:
@@ -507,13 +507,16 @@ test: libs check-irx
 # Builds the member with the genuine 1.0 builder (2.9-ee-990721 from
 # EB-S8220) and diffs it function-by-function against the DTL-S12000
 # reference objects.  Point PARITYREF at the extracted 1.0 archive.
+# PARITYREF20 is the same idea for the one 2.0-vintage member so far
+# (eeloadfile.o, Milestone 1.5): extracted from DTL-S12010.
 PARITYCC ?= /u/aap/lib/ps2/EB-S8220/sce/ee/gcc/bin/ee-gcc
 PARITYREF ?= /u/aap/fun/toolps2/libdev-ref/kernl10
+PARITYREF20 ?= /u/aap/fun/toolps2/libdev-ref/kernl20
 
 kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/eestub.o ee/src/lib/kernl/eestub.c
 	python3 scripts/memberdiff.py $(PARITYREF)/padstub.o ee/src/lib/kernl/padstub.c
-	python3 scripts/memberdiff.py $(PARITYREF)/eeloadelf.o ee/src/lib/kernl/eeloadelf.c
+	python3 scripts/memberdiff.py $(PARITYREF20)/eeloadfile.o ee/src/lib/kernl/eeloadfile.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/iopheap.o ee/src/lib/kernl/iopheap.c
 	python3 scripts/memberdiff.py $(PARITYREF)/filestub.o ee/src/lib/kernl/filestub.c
 	python3 scripts/memberdiff.py $(PARITYREF)/tty.o ee/src/lib/kernl/tty.c -I ee/include

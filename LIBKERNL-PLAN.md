@@ -100,8 +100,9 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          planned 2.4 diff-forward.  Minimal first step (not the full
          17-member milestone): reconstruct eeloadfile.o alone, replacing
          eeloadelf.c -- see "Milestone 1.5 findings" below for the full
-         member diff and the eeloadfile.o disassembly.  The other 8
-         carryovers + 6 new members stay out of scope for that step;
+         member diff and the eeloadfile.o disassembly.  DONE 2026-08-21,
+         see "Milestone 1.5 eeloadfile.o RESULTS" below.  The other 8
+         carryovers + 6 new members stay out of scope for now;
          1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/filestub/
          iopheap mix fine with a 2.0-vintage eeloadfile.o since the SIF
          RPC ABI didn't change between them.
@@ -260,6 +261,14 @@ function, not a stub -- budget accordingly, but it's genuinely the
 minimal correct unit of work (one small member, no ripple into any
 other member).
 
+**CORRECTED (landing session, 2026-08-21): there IS one more external
+dependency**, missed by this preliminary summary before the object was
+fully disassembled -- `__ps2_klibinfo__`, a real DTL-S12010 klib.o
+export (16 bytes, "PsIIlibkernl2000") that `_lf_version()` reads
+(bytes 12..15, the version digits) to compare against the IOP
+loadfile.irx server's cached version reply.  See "RESULTS" below for
+how this was resolved without touching the already-landed 1.0 klib.c.
+
 ### Header readiness
 
 `ee/include/sifdev.h` already declares `sceSifLoadModule`/
@@ -280,3 +289,69 @@ when reconstructing eeloadfile.o.
    carryover members plus the 6 new ones, matching 2.0's shapes.  Only
    worth doing if byte-parity against 2.0 specifically (not just
    "linkable with 2.0-era code") becomes a goal in its own right.
+
+## Milestone 1.5 eeloadfile.o RESULTS (landed 2026-08-21)
+
+`eeloadfile.o` LANDED: `ee/src/lib/kernl/eeloadfile.c`, built against
+the DTL-S12010 reference (`/u/aap/fun/toolps2/libdev-ref/kernl20/
+eeloadfile.o`, extracted via `ar p`).  `.data`/`.rodata`/`.bss` all
+byte-exact (4B/4B/556B).  2/11 functions fully EXACT
+(`sceSifLoadFileReset`, `sceSifGetIopAddr`); 3 more (`sceSifLoadModule`,
+`sceSifLoadElfPart`, `sceSifLoadElf` -- the one-line forwarders) differ
+from the reference *only* in their `jal` target's address, an
+inevitable consequence of the file's other functions carrying
+residuals and shifting layout, not a real content difference.  The
+remaining 6 (`_lf_bind`, `_lf_version`, `sceSifLoadModuleBuffer`,
+`_sceSifLoadModule`, `_sceSifLoadElfPart`, `sceSifSetIopAddr`) carry
+the same accepted register-allocation/scheduling-residual class
+documented throughout [[freesce-re-method]] (most at the reference's
+*exact* instruction count; the two `memcpy`/args-copy functions run
+4-6 instructions short, traced to gcc emitting a genuine `nop` delay-
+slot filler in the reference's inlined 252-byte copy loops where ours
+fills the slot with the next pointer increment -- gcc's own memcpy-by-
+constant-size lowering choice, not a source-level lever).  Builds
+clean (zero warnings) on both the parity compiler (990721) and
+freesce's own installed toolchain, plus a direct `-Wall` compile under
+ps2dev's gcc 15.  `make kernl-check` and `make libs` both pass with no
+new undefined symbols and no regressions in any other member.
+
+Findings that corrected or sharpened the preliminary disassembly notes
+above:
+
+- **`_lf_bind` does more than bind.** On a *fresh* successful bind
+  (not the fast-path re-entry) it also issues a one-shot
+  `sceSifCallRpc(&cd, 0xff, ...)` -- fno `0xff`, no request payload,
+  4-byte reply -- and caches the reply in `_lfversion`.  `_lf_version()`
+  then just `memcmp()`s that cached value against
+  `__ps2_klibinfo__+12` on every call.  The preliminary summary's
+  "binds+version-checks" phrasing was correct in outline but the
+  version-fetch RPC (and its own distinct failure return,
+  `-SCE_ECALLMISS`, vs plain `-1` for an outright bind failure) wasn't
+  visible before this pass.
+- **The 512B request buffer's fno=0 for the public `sceSifLoadModule`,
+  not fno=4.** `_sceSifLoadModule`'s 4th parameter is passed straight
+  through as `sceSifCallRpc`'s fno, and the public wrapper always
+  passes 0.  The preliminary "fno=4" note (written from a first pass
+  over the disassembly) doesn't match; corrected here since a future
+  full Milestone 1.5 pass (rebuilding filestub.o's `sce*` family etc.)
+  will want the right fno family for the loadfile IOP server, not a
+  guess.
+- **`__ps2_klibinfo__` is a real, missed external dependency** (see
+  above).  Resolved with a new file, `ee/src/lib/kernl/klibinfo20.c`
+  (added to `KERNLFUNCS`), holding just this one symbol -- not folded
+  into klib.c, to keep that already-landed 1.0-vintage member's own
+  byte-parity bookkeeping (127/130) undisturbed.  Move it into klib.c
+  (and delete the shim) if/when a full 2.0 klib rebuild happens.
+- **1.0's `eeloadelf.c` is retired** (`git rm`, recoverable from
+  history) now that `eeloadfile.c` covers `sceSifLoadElf` via the
+  shared `_sceSifLoadElfPart` helper.  `KERNLFUNCS` and `kernl-check`
+  updated accordingly; a `PARITYREF20` var (pointing at
+  `libdev-ref/kernl20/`) was added alongside the existing 1.0
+  `PARITYREF` since this one member's reference comes from a different
+  disc.
+- **`sceSifLoadElfPart`'s `data->sp`/`data->dummy` fields are left
+  untouched by the RPC path** -- only `epc` and `gp` get written from
+  the 16-byte reply's first two words.  Confirmed directly from the
+  object (only two stores to `*data`, nothing touches offsets 8/12);
+  reproduced as-is rather than "fixed", per this tree's standing policy
+  of matching observed SCE behaviour over assumed intent.

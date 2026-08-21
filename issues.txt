@@ -809,3 +809,49 @@ robustness gaps in the verification tooling, not yet fixed.
     This completes libkernl 1.0's Phase 4 and the full 12-member 1.0
     milestone: every member of the SDK 1.0 libkernl.a is now LANDED and
     integrated into the shipped build.
+
+#22 eeloadfile.o RECONSTRUCTED: SDK 2.0's IOP module/ELF loader, 7
+    public functions plus 2 static helpers, replacing 1.0's
+    eeloadelf.c (sceSifLoadElf only).  Reversed from the real
+    DTL-S12010 disc (libkernl.a(eeloadfile.o), extracted to
+    /u/aap/fun/toolps2/libdev-ref/kernl20/).  This is Milestone 1.5
+    (2.0 diff-forward), triggered by librw needing sceSifLoadModule,
+    which doesn't exist anywhere in 1.0.
+    .data/.rodata/.bss all byte-exact (4B/4B/556B).  2/11 functions
+    fully EXACT (sceSifLoadFileReset, sceSifGetIopAddr); 3 more
+    (sceSifLoadModule, sceSifLoadElfPart, sceSifLoadElf -- one-line
+    forwarders) differ from the reference only in their jal target's
+    address, a knock-on effect of residuals elsewhere in the file
+    shifting layout, not a real content difference.  The remaining 6
+    (_lf_bind, _lf_version, sceSifLoadModuleBuffer, _sceSifLoadModule,
+    _sceSifLoadElfPart, sceSifSetIopAddr) carry the standard accepted
+    register-allocation/scheduling residual class -- most at the
+    reference's exact instruction count; the two functions with a
+    252-byte inlined memcpy run 4-6 instructions short, traced to gcc
+    filling the copy loop's branch delay slot with a genuine nop in
+    the reference where ours fills it with the next pointer increment
+    (gcc's own memcpy-by-constant-size lowering choice, confirmed not
+    to move under two different source-level rewrites).
+    One real gap in the earlier scoping pass (see LIBKERNL-PLAN.md's
+    "Milestone 1.5 findings", written before this disassembly): the
+    U-set wasn't actually just sceSifBindRpc/sceSifCallRpc/libc.
+    __ps2_klibinfo__ (a real DTL-S12010 klib.o export, 16 bytes,
+    "PsIIlibkernl2000") is a genuine external dependency -- _lf_version
+    compares its trailing 4 bytes against a version reply _lf_bind
+    caches from a one-shot fno=0xff RPC to the IOP loadfile.irx server
+    during the first successful bind.  Resolved with a new file,
+    klibinfo20.c (added to KERNLFUNCS), holding just that one symbol,
+    rather than folding it into the already-landed 1.0-vintage klib.c
+    and disturbing that member's own 127/130 byte-parity bookkeeping.
+    Also corrected: the preliminary notes guessed the path-based
+    sceSifLoadModule's RPC fno was 4; the object shows _sceSifLoadModule
+    takes fno as its own 4th parameter and the public wrapper always
+    passes 0.
+    eeloadelf.c retired (git rm, recoverable from history).  KERNLFUNCS,
+    kernl-check and PARITYREF20 updated.  Both libkernl.a and
+    libkernl_sky.a build clean (zero warnings, including a direct
+    ps2dev gcc 15 -Wall compile) with no new undefined symbols beyond
+    __ps2_klibinfo__ (now satisfied by klibinfo20.o) and the
+    pre-existing sceSifBindRpc/sceSifCallRpc/memcmp/memcpy/memset/
+    strncpy set.  make kernl-check shows no regressions in any other
+    member.

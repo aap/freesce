@@ -309,6 +309,8 @@ extern int sceSifSearchModuleByName(const char *modulename);
 extern int sceSifSearchModuleByAddress(const void *addr);
 
 extern int sceSifLoadFileReset(void);
+extern int sceSifGetIopAddr(uint32_t id, void *result, int type);
+extern int sceSifSetIopAddr(uint32_t id, void *value, int type);
 
 /* ------------------------------------------------------------------------ *
  * IOP reboot
