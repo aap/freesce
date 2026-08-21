@@ -640,3 +640,79 @@ robustness gaps in the verification tooling, not yet fixed.
     build clean with no new undefined symbols (sceSifSetDma/
     isceSifSetDma/sceSifGetReg/sceSifSetReg/isceSifSetDChain, all
     called here, are already provided byte-exact by klib.c).
+
+--- libkernl 1.0, sifrpc.o (2026-08-21) ---
+#20 sifrpc.o RECONSTRUCTED: the SIF RPC layer built on sifcmd.o, 18
+    functions (10 public, 8 static helpers/handlers).  Cross-checked
+    against ps2sdk's independently-written ee/kernel/src/sifrpc.c for
+    the algorithm shape, which held up almost everywhere -- two real
+    1.0-vs-later differences found along the way:
+    _data_table (the `struct rpc_data' analogue) is a 9-word struct
+    (pid, pkttab, pkttablen, unused1, unused2, rdatatab, rdatatablen,
+    rdataidx, actq) -- two words *smaller* than ps2sdk's 11-word
+    version.  ps2sdk's own struct has a client_table/client_table_len
+    pair spliced in between the rdata fields and the ring cursor; its
+    matching pair in 1.0's position is named "unused1"/"unused2" even
+    in ps2sdk's own source, confirming 1.0 predates that addition.
+    Confirmed dead in 1.0: _sceRpcGetPacket has a second allocation
+    phase that scans a table pointed to by unused1/unused2, but
+    sceSifInitRpc never points them anywhere (leaves both zeroed), so
+    that phase can never execute -- vestigial scaffolding, not a bug,
+    transcribed faithfully since it's genuinely present in the object.
+    Synchronization is thread-based, not semaphore-based: sifrpc.o's
+    relocations reference GetThreadId/SleepThread/iWakeupThread but
+    never CreateSema, WaitSema, or iSignalSema (checked the full
+    relocation table, not just a few call sites).  freesce's own
+    sifrpc.h, written in an earlier session before this reconstruction
+    started, already anticipated this correctly -- sceSifRpcData has a
+    `tid' field where a later SDK's equivalent struct has `sema_id'.
+    sceSifExecRequest has a real behavioral fork on sd->rmode:  when
+    rmode != 0 (blocking calls, and NOWAIT calls with an end_function),
+    it sends SIF_CMDC_RPC_END through the normal command dispatch and
+    returns immediately, storing the send call's return value in
+    sd->rid.  When rmode == 0 (NOWAIT with no end_function -- nobody is
+    listening for the notification), it skips the command layer
+    entirely and does one raw sceSifSetDma of the result data (no
+    retry loop if it doesn't queue immediately, unlike ps2sdk's
+    `while (!sceSifSetDma(...)) nopdelay();`).  call->rmode itself
+    doubles as cd->hdr.tid in the blocking path (both set from the
+    same GetThreadId() call in one statement -- confirmed by the
+    reference storing the same register value to both locations
+    back to back) rather than always being the literal 1 ps2sdk uses.
+    sceSifBindRpc/CallRpc/GetOtherData also don't free the allocated
+    packet on a failed sceSifSendCmd, unlike ps2sdk's
+    rpc_packet_free() call on that path -- transcribed as found, not
+    "fixed", since this is what the reference actually does.
+    5/18 functions landed byte-exact, plus .data (4B) and .bss
+    (4132B) exact -- again validating the full struct-layout
+    reconstruction, not just its size.  The other 13 land at the
+    reference's *exact* instruction count (only two functions,
+    _request_end and _sceRpcGetPacket, differ by a handful of
+    instructions from pure scheduling reordering); all residuals are
+    register-allocation/branch-polarity choices with no structural
+    gap, same accepted class as sifcmd.o's residuals.  One recurring
+    fix across several functions: converting `if (mode & FLAG) {A}
+    else {B}` to `if (!(mode & FLAG)) {B} else {A}` (or vice versa)
+    changed which branch GCC treats as the likely one and closed a
+    2-instruction gap in three different functions (sceSifBindRpc,
+    sceSifGetOtherData, sceSifRegisterRpc) -- but the SAME transform
+    made sceSifCallRpc two instructions *worse*, so it was reverted
+    there.  No reliable rule found for predicting which way helps;
+    each case was checked empirically.
+    Also fixed along the way: sceSifInitRpc's readiness handshake
+    (SIF_CMDC_SET_SREG with rno=0,value=1, then poll sceSifGetSreg(0))
+    reuses _packet_buffer directly for the outgoing packet -- the same
+    trick sceSifInitCmd's own fast-reinit path uses -- rather than a
+    fresh stack local; using a stack local compiled to a correct but
+    16-byte-larger stack frame (80 vs the reference's 64), the only
+    real structural bug found in this member.  <sif.h>'s SIF_MSCOM/
+    SIF_SMCOM register names (added in the sifcmd.o session, unused
+    until now) were confirmed correct by this session's handshake
+    code and left as is.
+    sifrpc.c is now in KERNLFUNCS; both libkernl.a and libkernl_sky.a
+    build clean with no new undefined symbols (verified via nm on both
+    archives: the only unresolved symbols anywhere in either archive
+    are __errno/printf/_end from newlib and kprintf, all pre-existing
+    and already documented as external).
+    This completes libkernl 1.0's Phase 4.  kprintf.o is now the only
+    remaining MISSING member of the 12-member 1.0 milestone.
