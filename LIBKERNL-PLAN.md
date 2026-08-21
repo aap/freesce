@@ -8,26 +8,31 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  2 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
-  (landed 2026-08-21, unblocking librw's `sceSifLoadModule`) and
-  `cache.o` (landed 2026-08-21, real SyncDCache/InvalidDCache + i-
-  variants, superseding 1.0's two syscall-slot stand-ins of the same
-  names).  The other 15 (7 carryovers that need a full rebuild at
-  2.0's shape + 6 new members + 1 empty placeholder) are NOT started.
-  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5" below.
+  3 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
+  (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
+  superseding 1.0's two syscall-slot stand-ins of the same names), and
+  `iopheap.o` (landed 2026-08-21, first *carryover* member rebuilt at
+  2.0's shape: bind-guards added to Free/Load, all `printf` debug
+  output removed, `sceSifInitIopHeap` now returns int instead of void
+  and no longer hangs on bind failure).  The other 14 (6 carryovers
+  that need a full rebuild at 2.0's shape + 6 new members + 1 empty
+  placeholder) are NOT started.  Detail: "STATUS TABLE — SDK 2.0 /
+  Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
   build from 1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/
-  filestub/iopheap (all still the members LANDED under the 1.0
-  milestone, klib.c now minus its old SyncDCache/iSyncDCache syscall
-  slots) plus two 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
-  `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`) and
-  `cache.o` (new at 2.0, no 1.0 file to replace).  This is safe
+  filestub (all still the members LANDED under the 1.0 milestone,
+  klib.c now minus its old SyncDCache/iSyncDCache syscall slots) plus
+  three 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
+  `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`),
+  `cache.o` (new at 2.0, no 1.0 file to replace), and `iopheap.o`
+  (rebuilt in place, same member name both vintages).  This is safe
   because the SIF RPC ABI didn't change between 1.0 and 2.0 — see the
   mix column in the 2.0 status table for exactly which vintage each
   currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 15 remaining 2.0 members if 2.0-specific byte-parity becomes
+  of the 14 remaining 2.0 members if 2.0-specific byte-parity becomes
   a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
 
@@ -121,7 +126,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | sifcmd.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | not started | 1.0 (9-fn `fs_*` core) |
-| iopheap.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| iopheap.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — see "Milestone 1.5 iopheap.o RESULTS" below | 2.0 |
 | intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | not started | n/a (freesce's own per-function 1.0-shaped files fill these names today, see klib.o's row in the 1.0 table) |
 | thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | not started | n/a |
 | tlbfunc.o   | NEW — TLB entry manipulation + ExpandScratchPad + SetDebugHandler | not started | n/a |
@@ -164,13 +169,16 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          second member the same session: cache.o (real SyncDCache/
          InvalidDCache + i-variants, superseding klib.c's two 1.0
          syscall-slot stand-ins of the same names) -- DONE 2026-08-21,
-         see "Milestone 1.5 cache.o RESULTS" below.  Current per-member
-         status for all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 /
-         Milestone 1.5" above.  The other 15 members stay out of scope
-         for now; 1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/
-         sifrpc/filestub/iopheap mix fine with 2.0-vintage eeloadfile.o
-         and cache.o since the SIF RPC ABI didn't change between 1.0
-         and 2.0 and cache.o has no external dependencies at all.
+         see "Milestone 1.5 cache.o RESULTS" below.  First *carryover*
+         member rebuilt the same session too: iopheap.o (same name at
+         both vintages, but 0/9 byte-identical to 1.0's shape -- a real
+         rebuild, not a recompile) -- DONE 2026-08-21, see "Milestone
+         1.5 iopheap.o RESULTS" below.  Current per-member status for
+         all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone
+         1.5" above.  The other 14 members stay out of scope for now;
+         1.0-vintage klib/glue/deci2/tty/kprintf/sifcmd/sifrpc/filestub
+         mix fine with 2.0-vintage eeloadfile.o/cache.o/iopheap.o since
+         the SIF RPC ABI didn't change between 1.0 and 2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -537,3 +545,113 @@ resolving to exactly one definition of each of its four public names
 all three toolchains (990721 parity compiler, freesce's own installed
 ee-gcc, ps2dev's `mips64r5900el-ps2-elf-gcc` 15.2.0 with `-Wall`, both
 hardware and `-DFREESCE_SKY_STUBS` builds of cache.c).
+
+## Milestone 1.5 iopheap.o RESULTS (landed 2026-08-21)
+
+Third 2.0 member landed this session, and the first *carryover*
+member (same name at both vintages, unlike eeloadfile.o's rename or
+cache.o's brand-new status) -- picked because at 3488B (1.0) / 3248B
+(2.0) it's the smallest of the 9 carryover members needing a genuine
+2.0-shaped rebuild, and because its 1.0 source (already landed,
+`ee/src/lib/kernl/iopheap.c`) was a solid, well-understood starting
+point to diff forward from rather than a from-scratch disassembly.
+
+Same four entry points (`sceSifInitIopHeap`, `sceSifAllocIopHeap`,
+`sceSifFreeIopHeap`, `sceSifLoadIopHeap`), same `SifClient`/RPC layout
+and fnos (1/2/3), but three real behaviour changes confirmed directly
+from the object (not guessed):
+
+1. **All four `printf` debug lines are gone.**  2.0's object has zero
+   relocations to `printf` and correspondingly no `.rodata` section at
+   all (1.0's 74-byte `.rodata` held only those four format strings).
+2. **`sceSifInitIopHeap` now returns `int`** (0 success, -1 if the
+   bind RPC call itself fails) instead of 1.0's `void`, and no longer
+   hangs forever on that failure -- 1.0's `printf("bind errr");
+   for(;;);` is simply gone.  freesce's own `sifdev.h` already declared
+   this function `int`, written in an earlier session ahead of this
+   disassembly -- another case (see eeloadfile.o's `SCE_EVERSIONMISS`)
+   of the header work anticipating the binary correctly.  Also: 1.0
+   short-circuits a repeat call via `if (_bind >= 0) goto l_exit`; 2.0
+   has no such fast path at all and unconditionally re-attempts the
+   bind on every call (confirmed from the object: execution always
+   falls straight through to the bind attempt, never tests `_bind` on
+   entry -- only the *retry-after-`cd.server==0`* spin reuses the
+   existing `_bind`-style flag, and only to gate the OTHER three
+   functions, not to skip re-binding in this one).
+3. **`sceSifFreeIopHeap`/`sceSifLoadIopHeap` gained the `_bind < 0`
+   guard `sceSifAllocIopHeap` already had at 1.0** (return 0/nothing
+   immediately if never successfully bound, instead of blindly issuing
+   the RPC).  `sceSifLoadIopHeap`'s path-copy cap also dropped from
+   1.0's 256 to 252 (truncation sentinel 255 -> 251) to keep a 256-byte
+   total dest+path request buffer -- 2.0's `_lih_data` is 256B (4+252)
+   where 1.0's was 260B (4+256), confirmed from `.bss` layout.
+
+Result: `sceSifFreeIopHeap` **EXACT**; `sceSifAllocIopHeap` differs
+from the reference only in branch-target address text (cosmetic, same
+false-positive class as eeloadfile.o's/cache.o's); `sceSifInitIopHeap`
+and `sceSifLoadIopHeap` carry accepted residuals, comparable to or
+better than their own 1.0 predecessors' residuals at landing (1.0's
+Init was 0.96, Load 0.53; 2.0's Init improved from 0.30 to 0.74 across
+two attempts below, Load sits at 0.62). `.data`/`.bss` both EXACT
+(4B / 512B); no `.rodata` on either side, matching the reference.
+
+Findings:
+- **`.bss` layout requires `_fih_data` and `_lih_data` to gain
+  `__attribute__((aligned(64)))`, which 1.0's versions of both arrays
+  did NOT have.**  1.0 packs `_fih_data`/`_lih_data` back-to-back with
+  no gap (`.bss` symbol table: `_aih_data`@0x80, `_fih_data`@0x90,
+  `_lih_data`@0xa0 -- exactly 16B apart, natural 4-byte packing).  2.0
+  leaves a 48-byte gap before each (`_aih_data`@0x80, `_fih_data`@0xc0,
+  `_lih_data`@0x100 -- each landing on the next 64-byte boundary),
+  which only happens if both arrays carry the alignment attribute
+  themselves; confirmed by test-compiling with and without it and
+  comparing the resulting symbol offsets, not inferred from the gap
+  alone.  Total `.bss` went from 1.0's 420B (0x1a4) to 2.0's 512B
+  (0x200) purely from this new padding plus the smaller `_lih_data`
+  (256B instead of 260B) -- the object shrank in the small print
+  (individual function sizes) but grew in `.bss` overall.
+- **A single call site reused via backward `goto`, not a duplicated
+  call, is required to get the retry loop's register allocation
+  right -- and matters even when both C shapes are semantically
+  identical.**  First attempt wrote the retry as a `while` loop that
+  called `sceSifBindRpc` from two textually-separate call sites (once
+  before the loop, once inside it); gcc compiled that as two literal
+  `jal` instructions, doubling `sceSifInitIopHeap` to 46 instructions
+  (ratio 0.34) against the reference's single-call-site 30. Rewriting
+  to match 1.0's own already-verified idiom exactly -- `goto l_bind;
+  l_delay: {spin}; l_bind: r = sceSifBindRpc(...); ...; if
+  (cd.server==0) goto l_delay;` -- dropped it to 32 instructions
+  (ratio 0.74) by letting the compiler reuse one call site and (as a
+  side effect) correctly hoist the struct's base address into a
+  *second* callee-saved register (matching the reference's own
+  two-register frame) instead of fully constant-folding the address
+  into one register the way the `while`-loop version did. The
+  remaining 2-instruction gap is in the delay-spin loop's exact
+  branch-delay-slot shape and was accepted as a residual after this
+  fix, rather than chased further.
+- **`sceSifLoadIopHeap`'s copy loop is *shorter* than the reference,
+  not longer** -- the opposite of the usual residual shape in this
+  tree.  The reference recomputes the destination buffer's address
+  (`_lih_data`'s base + the loop index) from scratch on every
+  iteration (`addiu $v1,$a3,256` reappearing inside the loop body);
+  our rebuild's compiler instead hoists that into a single running
+  pointer incremented once per iteration -- a genuine strength-
+  reduction optimization the reference plainly didn't get for this
+  specific loop, even though 1.0's *own* reference (same compiler,
+  same general shape) already does the hoist-once-and-increment thing
+  for its equivalent loop. Read as-is (functionally identical, just
+  8 fewer instructions) and accepted as a residual rather than an
+  error to chase, since the source shape is unchanged from 1.0's
+  already-accepted equivalent.
+
+`make libs` builds `libkernl.a`/`libkernl_sky.a` clean, `iopheap.o`
+compiling and linking into both archives with no new warnings beyond
+the pre-existing (and pre-1.0-landing) 990721-specific "requested
+alignment ... greater than implemented alignment of 16" notice on the
+`aligned(64)` arrays -- confirmed benign and unchanged in kind from
+what 1.0's own `iopheap.c` already triggered for `rdata`/`_aih_data`;
+freesce's own installed `ee-gcc` and ps2dev's `mips64r5900el-ps2-elf-
+gcc` 15.2.0 with `-Wall` both show zero warnings. `Makefile`'s
+`kernl-check` line for iopheap.o repointed from `PARITYREF` (1.0) to
+`PARITYREF20` (2.0). No SKY-specific branch needed (the file never
+touches raw `ei`/`di`/cache instructions directly, same as 1.0's).

@@ -943,3 +943,69 @@ robustness gaps in the verification tooling, not yet fixed.
     compiler, freesce's own installed ee-gcc, ps2dev's
     mips64r5900el-ps2-elf-gcc 15.2.0 with -Wall, both hardware and
     -DFREESCE_SKY_STUBS builds).
+
+#24 iopheap.o RECONSTRUCTED for SDK 2.0: first *carryover* member
+    rebuilt at 2.0's shape (same 4 functions/name as 1.0, but 0/9
+    byte-identical -- a real rebuild diffed forward from the already-
+    landed 1.0 iopheap.c, not a from-scratch disassembly).  Picked as
+    the smallest of the 9 carryover members needing this treatment.
+    Three real behaviour changes vs 1.0, confirmed from the object:
+    (1) all four printf debug lines gone (zero relocations to printf,
+    no .rodata section at all, where 1.0's held only those strings);
+    (2) sceSifInitIopHeap now returns int (0/-1) instead of void, no
+    longer hangs forever on bind failure (1.0's printf+for(;;) is
+    gone), and drops 1.0's "already bound, skip" fast path entirely --
+    it unconditionally re-attempts the bind on every call now; (3)
+    sceSifFreeIopHeap/sceSifLoadIopHeap gained the `_bind < 0` guard
+    sceSifAllocIopHeap already had at 1.0.  sceSifLoadIopHeap's path
+    cap also dropped 256->252 (truncation sentinel 255->251) to keep a
+    256-byte total request buffer (2.0's _lih_data is 256B vs 1.0's
+    260B, confirmed from .bss layout).
+    Result: sceSifFreeIopHeap EXACT; sceSifAllocIopHeap cosmetic-only
+    (branch-target address text, same false-positive class as
+    eeloadfile.o/cache.o); sceSifInitIopHeap and sceSifLoadIopHeap
+    carry accepted residuals comparable to or better than their own
+    1.0 predecessors (1.0 was 0.96/0.53; 2.0 landed at 0.74/0.62).
+    .data/.bss both EXACT (4B/512B), no .rodata on either side.
+    Findings:
+    - _fih_data and _lih_data both need __attribute__((aligned(64)))
+      in the 2.0 source, which 1.0's versions of both arrays do NOT
+      have -- 1.0 packs them back-to-back with no gap (_aih_data@0x80,
+      _fih_data@0x90, _lih_data@0xa0, 16B apart); 2.0 leaves a 48-byte
+      gap before each (@0x80, @0xc0, @0x100, each on the next 64-byte
+      boundary), confirmed by test-compiling with/without the
+      attribute and comparing symbol offsets, not inferred from the
+      gap alone.
+    - A single call site reused via backward goto, not a duplicated
+      call, was required to get sceSifInitIopHeap's retry-loop
+      register allocation right, even though both C shapes are
+      semantically identical. First attempt used a `while` loop
+      calling sceSifBindRpc from two textually-separate call sites;
+      gcc compiled that as two literal jal instructions, doubling the
+      function to 46 instructions (ratio 0.34) against the reference's
+      30. Rewriting to match 1.0's own already-verified goto/label
+      idiom exactly dropped it to 32 instructions (ratio 0.74) by
+      letting the compiler reuse one call site, which (as a side
+      effect) correctly hoisted the struct's base address into a
+      SECOND callee-saved register matching the reference's two-
+      register frame, instead of fully constant-folding it into one
+      register the way the while-loop version did.
+    - sceSifLoadIopHeap's copy loop came out SHORTER than the
+      reference, not longer -- the opposite of the usual residual
+      shape in this tree. The reference recomputes the destination
+      buffer's address from scratch every iteration; our rebuild's
+      compiler hoists that into a single running pointer incremented
+      once per iteration, a genuine strength-reduction optimization
+      the reference plainly didn't get for this specific loop, even
+      though 1.0's own reference (same compiler, same general shape)
+      already does the hoist-once-and-increment thing for its
+      equivalent loop. Accepted as a residual since it's functionally
+      identical and the source shape is unchanged from 1.0's already-
+      accepted equivalent.
+    iopheap.c is unchanged in KERNLFUNCS (same member name both
+    vintages); Makefile's kernl-check line repointed from PARITYREF
+    (1.0) to PARITYREF20 (2.0). Both libkernl.a and libkernl_sky.a
+    build clean, no new warnings beyond the pre-existing (and pre-
+    1.0-landing) 990721-specific alignment notice on the aligned(64)
+    arrays. No SKY-specific branch needed (no raw ei/di/cache
+    instructions in this file, same as 1.0's).
