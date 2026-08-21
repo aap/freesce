@@ -1078,3 +1078,56 @@ robustness gaps in the verification tooling, not yet fixed.
     Makefile's kernl-check line repointed from PARITYREF (1.0) to
     PARITYREF20 (2.0). Zero warnings on all three toolchains, both
     hardware and -DFREESCE_SKY_STUBS builds.
+
+#27 glue.o RECONSTRUCTED for SDK 2.0: fourth carryover member, diffed
+    forward from the already-landed 1.0 glue.c. VSync shrank
+    92B->64B, sbrk grew 112B->168B, VSyncSleepThread (16B, 1.0-only)
+    disappeared entirely, VSync2 (96B) is new. The other 13 functions
+    are unchanged.
+    Three real behavioural changes, confirmed from the object:
+    (1) VSyncSleepThread and its syscall-31 fast path are gone -- 1.0's
+    VSync checked a .data flag set by a separate exported function and
+    took a different syscall path if set; 2.0's VSync doesn't export
+    VSyncSleepThread at all (confirmed absent from the symbol table)
+    and is back to a plain unconditional busy-poll (.data shrank from
+    3 words to 2, matching the dropped flag).
+    (2) VSync2 moves into glue.o at 2.0, and it is NOT what the tree's
+    pre-existing VSync2.c said it was (that file is now moved to
+    2.4-forward/, confirmed wrong for 2.0 specifically): the real
+    object has no DIntr()/EIntr() calls at all around the INTC_STAT
+    writes, only zeroes flag0 before calling SetVSyncFlag (not flag1),
+    and returns flag1 itself (an int64_t read back via one 8-byte ld,
+    upper 32 bits whatever garbage was on the stack since only the
+    lower 32 ever get written) rather than a hardcoded 0.
+    (3) sbrk gained the same verified-interrupt-disable bracket this
+    session already landed in cache.c/tty.c, replacing 1.0's bare
+    unconditional di/ei, and now queries EndOfHeap() (freesce already
+    has this as its own member) instead of SetHeap(1, 0). One real
+    asymmetry reproduced as observed: the success path's ei is
+    correctly conditional on whether this call disabled interrupts,
+    but the ENOMEM failure path's ei stays unconditional.
+    Result: 13/17 functions EXACT or cosmetic-only (write differs only
+    in a branch-target address, same false-positive class as
+    eeloadfile.o's jal-target diffs). VSync/VSync2/sbrk carry small
+    accepted residuals -- VSync/VSync2's gap traces to a cheaper
+    lui+negative-offset address encoding the reference uses for the
+    fixed INTC_STAT address that this build's lui+ori encoding doesn't
+    reach for the same source (tried dropping VSync's explicit return
+    to match 1.0's "falls off the end" idiom, which shaved 2
+    instructions but introduced a -Wreturn-type warning under -Wall,
+    so kept the explicit return); sbrk's gap is `incr` not folding
+    into the EndOfHeap() call's delay slot the way the reference's
+    does (tried reordering statements, which closed 4 of 6 instructions
+    of gap, and swapping the add's operand order, which didn't help
+    further -- accepted after these two attempts).
+    .data EXACT (8B). Removing VSync2 from KERNLFUNCS (now inside
+    glue.c) exposed a real, previously-latent Makefile bug: $(AR) r
+    only adds/replaces given members, never removes one that dropped
+    out of KERNLOBJS/KERNLSKYOBJS between builds -- the archive kept a
+    stale VSync2.o from the previous build, a duplicate-symbol archive
+    nothing in this project had ever exercised before (every prior
+    KERNLFUNCS change only ever added members). Fixed with `rm -f $@`
+    before each $(AR) r in the libkernl.a/libkernl_sky.a rules.
+    Zero warnings on all three toolchains, both hardware and
+    -DFREESCE_SKY_STUBS builds. Makefile's kernl-check line repointed
+    from PARITYREF (1.0) to PARITYREF20 (2.0).

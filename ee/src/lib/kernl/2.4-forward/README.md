@@ -1,8 +1,16 @@
 # 2.4-forward reference sources
 
-Not built by the default toolchain and not in `VPATH` -- these 13 files
-implement functions that klib.c's 1.0 reconstruction also exports, but
-their behaviour is genuinely later-SDK, not 1.0:
+Not built by the default toolchain and not in `VPATH`. Two groups:
+
+`VSync2.c` implements a name glue.c's 2.0 reconstruction now also
+exports (landed 2026-08-21) -- confirmed WRONG for 2.0 specifically
+(see its own header comment and LIBKERNL-PLAN.md's Milestone 1.5
+glue.o RESULTS for the diff), kept as unverified reference for
+whatever later vintage it actually matches.
+
+The other 13 files implement functions that klib.c's 1.0
+reconstruction also exports, but their behaviour is genuinely
+later-SDK, not 1.0:
 
 - `EnableIntc.c`, `DisableIntc.c`, `EnableDmac.c`, `DisableDmac.c` wrap
   the raw syscall with `DIntr()`/`EIntr()`; 1.0's klib.o does not (see

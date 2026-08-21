@@ -339,7 +339,7 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
              AddIntcHandler2 AddDmacHandler2 \
-             iGsPutIMR SetVSyncFlag VSync2 \
+             iGsPutIMR SetVSyncFlag \
              EndOfHeap _iWakeupThread \
              deci2 tty eestub padstub eeloadfile klibinfo20 cache iopheap \
              filestub glue klib sifcmd sifrpc kprintf
@@ -384,9 +384,11 @@ $(LIBDIR)/sky_eestub.o: ee/src/lib/kernl/eestub.c | $(LIBDIR)
 endif
 
 $(LIBDIR)/libkernl.a: $(KERNLOBJS)
+	rm -f $@
 	$(AR) r $@ $(KERNLOBJS)
 
 $(LIBDIR)/libkernl_sky.a: $(KERNLSKYOBJS)
+	rm -f $@
 	$(AR) r $@ $(KERNLSKYOBJS)
 
 # -G0 for the cdvd objects lives in the shared SCE CFLAGS above.
@@ -526,7 +528,7 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/filestub.o ee/src/lib/kernl/filestub.c
 	python3 scripts/memberdiff.py $(PARITYREF20)/tty.o ee/src/lib/kernl/tty.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF)/glue.o ee/src/lib/kernl/glue.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/glue.o ee/src/lib/kernl/glue.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include

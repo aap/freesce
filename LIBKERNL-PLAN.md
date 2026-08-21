@@ -8,7 +8,7 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  5 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  6 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -17,27 +17,30 @@ method, decisions.  Update as members land.
   output removed, `sceSifInitIopHeap` now returns int instead of void
   and no longer hangs on bind failure), `deci2.o` (landed 2026-08-21,
   second carryover, 100% byte-exact: only `sceDeci2Open` changed,
-  gaining a real work-area pointer 1.0 never had), and `tty.o` (landed
+  gaining a real work-area pointer 1.0 never had), `tty.o` (landed
   2026-08-21, third carryover: `sceTtyWrite`'s interrupt-disable is
   now verified rather than a bare `di`, matching cache.c's inlined
-  DIntr-shaped bracket).  The other 12 (6 carryovers that need a full
-  rebuild at 2.0's shape + 5 new members + 1 empty placeholder) are
-  NOT started.  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5"
-  below.
+  DIntr-shaped bracket), and `glue.o` (landed 2026-08-21, fourth
+  carryover: `VSyncSleepThread` is gone, `VSync2` moves in from a
+  since-corrected `VSync2.c`, `sbrk` now queries `EndOfHeap()` under
+  the same verified-disable bracket).  The other 11 (5 carryovers that
+  need a full rebuild at 2.0's shape + 5 new members + 1 empty
+  placeholder) are NOT started.  Detail: "STATUS TABLE — SDK 2.0 /
+  Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
-  build from 1.0-vintage klib/glue/kprintf/sifcmd/sifrpc/filestub (all
+  build from 1.0-vintage klib/kprintf/sifcmd/sifrpc/filestub (all
   still the members LANDED under the 1.0 milestone, klib.c now minus
-  its old SyncDCache/iSyncDCache syscall slots) plus five 2.0-vintage
+  its old SyncDCache/iSyncDCache syscall slots) plus six 2.0-vintage
   members: `eeloadfile.o` (replacing 1.0's `eeloadelf.o`, plus its
   link-completeness shim `klibinfo20.c`), `cache.o` (new at 2.0, no
-  1.0 file to replace), and `iopheap.o`/`deci2.o`/`tty.o` (all three
-  rebuilt in place, same member name both vintages).  This is safe
-  because the SIF RPC ABI didn't change between 1.0 and 2.0 — see the
-  mix column in the 2.0 status table for exactly which vintage each
-  currently-built member is.
+  1.0 file to replace), and `iopheap.o`/`deci2.o`/`tty.o`/`glue.o`
+  (all four rebuilt in place, same member name both vintages). This is
+  safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
+  see the mix column in the 2.0 status table for exactly which
+  vintage each currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 12 remaining 2.0 members if 2.0-specific byte-parity becomes
+  of the 11 remaining 2.0 members if 2.0-specific byte-parity becomes
   a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
 
@@ -124,7 +127,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | eeloadfile.o | renamed+grown from eeloadelf.o (1->7 fns) | **LANDED 2026-08-21** — see "Milestone 1.5 eeloadfile.o RESULTS" below | 2.0 |
 | cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | **LANDED 2026-08-21** — see "Milestone 1.5 cache.o RESULTS" below | 2.0 |
 | klib.o      | carryover, 0/9 byte-identical to 1.0's shape (drops InitMainThread/InitHeap/InitSys/EnableInt/DIntr/EIntr from the raw syscall table — moves to intr.o/thread.o) | not started | 1.0 minus SyncDCache/iSyncDCache (moved to cache.o) |
-| glue.o      | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| glue.o      | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 13/17 byte-exact, see "Milestone 1.5 glue.o RESULTS" below | 2.0 |
 | deci2.o     | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 10/10 byte-exact, see "Milestone 1.5 deci2.o RESULTS" below | 2.0 |
 | tty.o       | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 3/7 byte-exact, see "Milestone 1.5 tty.o RESULTS" below | 2.0 |
 | kprintf.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
@@ -189,12 +192,20 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          verified (`di; sync.p; retry until Status.EIE clears`) rather
          than 1.0's bare unconditional `di` -- DONE 2026-08-21, 3/7
          byte-exact (same count as 1.0's own landing), see "Milestone
-         1.5 tty.o RESULTS" below.  Current per-member status for all
-         17 real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone 1.5"
-         above.  The other 12 members stay out of scope for now;
-         1.0-vintage klib/glue/kprintf/sifcmd/sifrpc/filestub mix fine
-         with 2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o
-         since the SIF RPC ABI didn't change between 1.0 and 2.0.
+         1.5 tty.o RESULTS" below.  Fourth carryover the same session:
+         glue.o -- VSyncSleepThread and its .data flag are gone,
+         VSync is back to a plain busy-poll, VSync2 moves in from a
+         since-corrected VSync2.c (the old draft is confirmed WRONG
+         for 2.0, relocated to 2.4-forward/), and sbrk queries
+         EndOfHeap() under the same verified-disable bracket cache.c/
+         tty.c already use -- DONE 2026-08-21, 13/17 byte-exact, see
+         "Milestone 1.5 glue.o RESULTS" below.  Current per-member
+         status for all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 /
+         Milestone 1.5" above.  The other 11 members stay out of scope
+         for now; 1.0-vintage klib/kprintf/sifcmd/sifrpc/filestub mix
+         fine with 2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/
+         tty.o/glue.o since the SIF RPC ABI didn't change between 1.0
+         and 2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -761,3 +772,83 @@ installed ee-gcc, ps2dev's `mips64r5900el-ps2-elf-gcc` 15.2.0 with
 `-Wall`), both hardware and `-DFREESCE_SKY_STUBS` builds. `Makefile`'s
 `kernl-check` line repointed from `PARITYREF` (1.0) to `PARITYREF20`
 (2.0).
+
+## Milestone 1.5 glue.o RESULTS (landed 2026-08-21)
+
+Sixth 2.0 member landed this session, and the fourth carryover rebuild
+-- diffed forward from the already-landed 1.0 `glue.c`. Four functions
+changed shape (`VSync` shrank 92B->64B, `sbrk` grew 112B->168B); the
+1.0-only `VSyncSleepThread` (16B) disappeared entirely; `VSync2` (96B)
+is new. The other 13 functions (`write`/`read`/`open`/`close`/`ioctl`/
+`lseek`/`isatty`/`fstat`/`getpid`/`kill`/`stat`/`unlink`/`putnum`/
+`get_mem_info` -- 14 names, one more than "13" since `write` lands
+cosmetic-only rather than fully exact, see below) are unchanged.
+
+Three real behavioural changes, confirmed from the object:
+
+1. **`VSyncSleepThread` and its syscall-31 fast path are gone.** 1.0's
+   `VSync` checked a `.data` flag (`vsyncsleepthread`) set by a
+   separate exported function and, if set, took a completely different
+   syscall-based path instead of polling `INTC_STAT`. 2.0's `VSync`
+   doesn't export `VSyncSleepThread` at all and is back to a plain,
+   unconditional busy-poll -- confirmed by the symbol table (no
+   `VSyncSleepThread` among 2.0's exports) and by `.data` shrinking
+   from 3 words (`ttyinit`/`vsyncsleepthread`/`heap_ptr`) to 2
+   (`ttyinit`/`heap_ptr`).
+2. **`VSync2` moves into glue.o, and it is NOT what the tree's own
+   pre-existing `VSync2.c` said it was.** That file (moved to
+   `2.4-forward/` this session, its own header now says why) wraps the
+   `INTC_STAT` writes in `DIntr()`/`EIntr()`, zeroes both `flag0` and
+   `flag1` before calling `SetVSyncFlag`, and returns a hardcoded 0.
+   2.0's real object does none of that: no `DIntr`/`EIntr` calls at
+   all (confirmed: no such relocations), only `flag0` gets zeroed
+   before the call (`flag1` is passed uninitialized), and the function
+   returns `flag1` itself -- an `int64_t`, read back via a single 8-byte
+   `ld` from the stack, so its upper 32 bits are whatever garbage was
+   already there (only the lower 32 ever get written, through an
+   `int *` cast). Reproduced as found, matching this tree's standing
+   policy of observed-over-assumed behaviour.
+3. **`sbrk` gained the same verified-interrupt-disable bracket this
+   session already landed in cache.c/tty.c**, replacing 1.0's bare
+   unconditional `di`/`ei`, and now queries `EndOfHeap()` (freesce
+   already has this as its own member) instead of `SetHeap(1, 0)`.
+   One real asymmetry, reproduced as observed rather than "fixed": the
+   success path's `ei` is correctly conditional on whether this call
+   actually disabled interrupts, but the `ENOMEM` failure path's `ei`
+   stays unconditional -- SCE updated one exit path to the new pattern
+   and not the other.
+
+Result: 13/17 functions land EXACT or cosmetic-only (`write` differs
+from the reference only in a branch-target address, the same
+false-positive class as eeloadfile.o's `jal`-target diffs). `VSync`
+(16/13 ins), `VSync2` (26/24 ins) and `sbrk` (44/42 ins) carry small
+accepted register-allocation/address-materialization residuals: the
+reference computes the fixed `INTC_STAT` address (`0x1000f000`) via a
+cheaper `lui`+negative-offset-load encoding that this build's `lui`+
+`ori`+load encoding doesn't reach for the same source (tried removing
+`VSync`'s explicit `return` to match 1.0's original "falls off the
+end" idiom -- shaved 2 instructions but introduced a `-Wreturn-type`
+warning under `-Wall` that this tree's zero-warnings bar doesn't
+allow, so kept the explicit return); `sbrk`'s gap is `incr` not
+folding into the `EndOfHeap()` call's delay slot the way the
+reference's does (tried reordering the `old`/`limit`/`new` statements,
+which closed 4 of the 6 instructions of gap, and swapping the add's
+operand order, which didn't help further -- accepted after these two
+honest attempts, consistent with this tree's usual bar).
+
+`.data` EXACT (8B, `ttyinit`+`heap_ptr` only). `make libs` builds
+`libkernl.a`/`libkernl_sky.a` clean; `VSync`/`VSync2`/`SetVSyncFlag`/
+`EndOfHeap` each resolve to exactly one definition (checked with
+`ee-nm`). Removing `VSync2` from `KERNLFUNCS` (it now lives inside
+`glue.c`, not its own member) exposed a real, previously-latent
+Makefile bug: `$(AR) r` only adds/replaces the members it's given, it
+never *removes* a member that dropped out of `KERNLOBJS`/
+`KERNLSKYOBJS` between builds -- the archive kept a stale `VSync2.o`
+from the previous build, producing a duplicate-symbol archive nothing
+in this tree had ever exercised before (every prior KERNLFUNCS change
+this whole project only ever *added* members). Fixed with `rm -f $@`
+before each `$(AR) r` in the `libkernl.a`/`libkernl_sky.a` rules, so a
+future member removal can't silently leave a stale duplicate behind.
+Zero warnings on all three toolchains, both hardware and
+`-DFREESCE_SKY_STUBS` builds. `Makefile`'s `kernl-check` line
+repointed from `PARITYREF` (1.0) to `PARITYREF20` (2.0).

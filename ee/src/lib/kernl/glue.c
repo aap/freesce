@@ -1,14 +1,8 @@
 /* glue.c -- newlib's bare-metal backend (open/close/read/write/...),
- * VSync/VSyncSleepThread, and the two debug helpers putnum/get_mem_info:
- * everything 1.0's glue.o exports, all in one object because that is
- * SCE's own layout.
- *
- * 1.0 is more primitive than the later SDKs freesce was first written
- * against: there is no DIntr()/EIntr() wrapper pair yet (VSync touches
- * INTC_STAT unprotected; sbrk brackets its critical section with raw
- * di/ei, same idiom as eestub.c's sceOpen), no sceResetttyinit() (an
- * IOP-reboot recovery hook added later), and no VSync2/SetVSyncFlag
- * (stay in VSync2.c, a separate, later member).
+ * VSync/VSync2, and the two debug helpers putnum/get_mem_info:
+ * everything 2.0's glue.o exports, all in one object because that is
+ * SCE's own layout.  Carryover member, 0/9 byte-identical to 1.0's
+ * shape -- see LIBKERNL-PLAN.md's Milestone 1.5 glue.o RESULTS.
  *
  * There is no file system behind this backend -- open/stat/unlink set
  * EIO and fail, close/ioctl/lseek fail without touching errno. Files
@@ -18,7 +12,8 @@
  * first of either opens the TTY (sceTtyInit) and remembers it in one
  * shared flag, same as SCE's.
  *
- * Reconstructed from SCE's 1.0 glue.o (DTL-S12000).
+ * Reconstructed from SCE's 2.0 glue.o (DTL-S12010); built with
+ * 2.9-ee-990721 (make kernl-check).
  */
 #include <sys/stat.h>
 #include "libkernl.h"
@@ -30,30 +25,17 @@ extern int _end;
 int sceTtyInit(void);
 int sceTtyRead(void *buf, unsigned int len);
 int sceTtyWrite(const void *buf, unsigned int len);
-extern int SetHeap(int flag, void *unused);
 extern void print(const char *s);
 
-/* Explicit `= 0` initializers, not tentative definitions: SCE's object
- * has these three in .data (in this order) with no .bss at all, which
- * only happens if every one of them is a real initialized definition. */
+/* Explicit `= 0` initializer, not a tentative definition: SCE's object
+ * has these two in .data (in this order) with no .bss at all, which
+ * only happens if both are real initialized definitions. */
 static int ttyinit = 0;
-static int vsyncsleepthread = 0;
 static char *heap_ptr = (char *)&_end;
 
 /* ------------------------------------------------------------------ *
- * VSync
+ * VSync / VSync2
  * ------------------------------------------------------------------ */
-
-/* Switches VSync() from busy-spinning INTC_STAT to a kernel syscall that
- * presumably parks the calling thread instead; which syscall this is
- * hasn't been identified beyond its number (31) -- ps2sdk's syscall
- * table, which reflects later SDKs, does not name it either. */
-int
-VSyncSleepThread(void)
-{
-	vsyncsleepthread = 1;
-	return 1;
-}
 
 #ifdef FREESCE_SKY_STUBS
 
@@ -65,33 +47,53 @@ VSync(void)
 	return 0;
 }
 
+int64_t
+VSync2(void)
+{
+	return 0;		/* no vblank in the simulator; see VSync above */
+}
+
 #else
 
-/* The reference falls off the end of both paths without an explicit
- * return: the syscall path returns whatever syscall 31 leaves in $2
- * (deliberate -- see VSyncSleepThread), and the spin path returns
- * whatever INTC_STAT's address happens to still be in $2, which is not
- * 0.  Neither is a documented return value; both are transcribed as
- * found rather than "fixed" to return something meaningful. */
+/* 1.0's VSync had a second, syscall-based path (see VSyncSleepThread
+ * in git history) selected by a static flag; 2.0 drops it entirely --
+ * this member no longer exports VSyncSleepThread at all, and VSync is
+ * back to a plain, unconditional busy-poll.  VSync2 is 2.0's
+ * replacement: it additionally asks the kernel to raise `flag0` at
+ * vblank start via SetVSyncFlag, so the poll below cannot be left
+ * waiting for an INTC edge that already came and went. */
 int
 VSync(void)
 {
-	if(vsyncsleepthread){
-		register int r __asm__("$2");
-
-		__asm__ volatile(
-			"li $3, 31\n\t"
-			"syscall"
-			: "=r"(r)
-			:
-			: "$3");
-		return r;
-	}
-
 	*_FS_INTC_STAT = _FS_INTC_VB_ON;
 	while((*_FS_INTC_STAT & _FS_INTC_VB_ON) == 0)
 		;
 	*_FS_INTC_STAT = _FS_INTC_VB_ON;
+	return _FS_INTC_VB_ON;
+}
+
+/* Unlike VSync2.c's older draft (moved to 2.4-forward/, wrong for 2.0
+ * -- see its own note there), the reference does NOT bracket the
+ * INTC_STAT writes with DIntr()/EIntr() at all, only zeroes `flag0`
+ * before the call (not `flag1`), and returns `flag1` itself rather
+ * than a hardcoded 0 -- the kernel is presumably expected to fill it
+ * in regardless of which exit path is taken. Transcribed as found. */
+int64_t
+VSync2(void)
+{
+	int flag0;
+	int64_t flag1;
+
+	flag0 = 0;
+	SetVSyncFlag(&flag0, (int *)&flag1);
+
+	*_FS_INTC_STAT = _FS_INTC_VB_ON;
+	while((*_FS_INTC_STAT & _FS_INTC_VB_ON) == 0)
+		if(flag0)
+			break;
+	*_FS_INTC_STAT = _FS_INTC_VB_ON;
+
+	return flag1;
 }
 
 #endif
@@ -159,23 +161,38 @@ lseek(int fd, int offset, int whence)
 	return -1;
 }
 
+/* 1.0 called SetHeap(1, 0) for the limit and bracketed the critical
+ * section with a bare unconditional di/ei (no diei.o yet).  2.0
+ * queries EndOfHeap() instead (a real syscall, freesce already has
+ * this as its own member) and verifies the disable actually took hold
+ * before proceeding, the same DIntr-shaped bracket this session's
+ * cache.c/tty.c already use -- except the failure path's `ei` stays
+ * unconditional, an inconsistency versus the success path's
+ * conditional `ei` that is SCE's own, reproduced as observed. */
 void *
 sbrk(int incr)
 {
 	char *old, *new;
 	char *limit;
+	int en;
 
-	limit = (char *)SetHeap(1, 0);
-	__asm__("di");
+	en = _fs_eie();
+	if(en){
+		do {
+			__asm__ volatile("di\n\tsync.p" ::: "memory");
+		} while(_fs_eie());
+	}
+	limit = (char *)EndOfHeap();
 	old = heap_ptr;
 	new = old + incr;
 	if(limit < new){
 		errno = ENOMEM;
-		__asm__("ei");
+		__asm__ volatile("ei" ::: "memory");
 		return (void *)-1;
 	}
 	heap_ptr = new;
-	__asm__("ei");
+	if(en)
+		__asm__ volatile("ei" ::: "memory");
 	return old;
 }
 
