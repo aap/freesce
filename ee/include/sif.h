@@ -48,11 +48,29 @@ extern "C" {
 
 #define SIF_DMA_ERT     0x40
 
-/* SIF hardware register selectors for sceSifGetReg()/sceSifSetReg() */
-#define SIF_MSCOM       0x1         /* main -> sub  command word          */
-#define SIF_SMCOM       0x2         /* sub  -> main command word          */
+/* SIF hardware register selectors for sceSifGetReg()/sceSifSetReg().
+ * Confirmed against sceSifInitCmd()'s handshake: reg 4 is polled and
+ * masked against 0x20000 (SIF_STAT_CMDINIT below), reg 3 is written
+ * 0x20000 both to announce readiness and later to ack/clear the IOP's
+ * flag -- exactly the MAINADDR/SUBADDR/MSFLAG/SMFLAG roles ps2sdk's
+ * (independently written) IOP-side sifman.h uses the same numbering
+ * for.  Also see SIF_SYSREG_{SUBADDR,MAINADDR} below: the same four
+ * registers have software-mirrored "system" copies at reg|0x80000000,
+ * one lower than their raw-register number, used to skip the handshake
+ * on a second sceSifInitCmd() call. */
+#define SIF_MAINADDR    0x1         /* EE receive-buffer address          */
+#define SIF_SUBADDR     0x2         /* IOP receive-buffer address         */
 #define SIF_MSFLG       0x3         /* main -> sub  flag word             */
 #define SIF_SMFLG       0x4         /* sub  -> main flag word             */
+
+/* software-mirrored copies of the above, read back without touching the
+ * real SIF hardware; sceSifInitCmd() publishes SUBADDR/MAINADDR here so
+ * a second call (or another library) can find them without re-running
+ * the IOP handshake. */
+#define SIF_SYSREG_SUBADDR  0x80000000
+#define SIF_SYSREG_MAINADDR 0x80000001
+
+#define SIF_STAT_CMDINIT    0x20000 /* SIF_SMFLG bit: IOP SIFCMD is up    */
 
 /* for the ELF loader */
 extern void sceSifAcceptData(void);     /* EE only, system use            */

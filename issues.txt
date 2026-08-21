@@ -577,3 +577,66 @@ robustness gaps in the verification tooling, not yet fixed.
     fully self-resolve (verified via nm: every symbol either newlib/
     SIF-RPC/kprintf-external, same set as before this member, or
     defined somewhere in the archive).
+
+--- libkernl 1.0, sifcmd.o (2026-08-21) ---
+#19 sifcmd.o RECONSTRUCTED: the SIF command layer, 16 functions.
+    _data_table's internal shape confirmed as one 8-word struct
+    (pbuf, sbuf, iopbuf, systab, syscount, usertab, usercount,
+    softreg) by cross-checking against ps2sdk's independently-
+    written ee/kernel/src/sifcmd.c, which states outright that its
+    own `struct cmd_data` is "binary compatible with the SCE libs" --
+    same 8 fields, same order.  That resolved a real mystery left
+    open by _change_addr's disassembly alone: the offset-8 word,
+    previously guessed "busy flag", is actually `iopbuf`, the IOP-
+    side receive address _change_addr's handler patches (matches
+    ps2sdk's change_addr() doing `cmd_data->iopbuf = pkt->buf`
+    exactly).  sceSifInitCmd's IOP handshake (poll SIF_SMFLG for
+    SIF_STAT_CMDINIT=0x20000, ack it, exchange MAINADDR/SUBADDR)
+    also matches ps2sdk step for step, though 1.0 numbers the raw
+    registers 1-4 (MAINADDR/SUBADDR/MSFLAG/SMFLAG) where ps2sdk's
+    IOP-side sifman.h uses a different enum -- sif.h's SIF_MSCOM/
+    SIF_SMCOM/SIF_MSFLG/SIF_SMFLG names were corrected to
+    SIF_MAINADDR/SIF_SUBADDR/SIF_MSFLG/SIF_SMFLG to match what the
+    1.0 disassembly actually does with them (they were unused
+    elsewhere, safe to rename); SIF_SYSREG_SUBADDR/MAINADDR and
+    SIF_STAT_CMDINIT added for the software-mirrored registers used
+    to skip the handshake on a second init.  1.0 has no "already
+    initialized" guard in sceSifInitCmd -- unlike ps2sdk's `if
+    (sif0_id > 0) return;` -- even though a `_sceSifInitCheck`
+    static exists in .data for exactly that purpose; the disassembly
+    confirms it's never read or written anywhere in this object, an
+    apparent 1.0-vintage loose end.  Also unlike ps2sdk (and unlike
+    1.0's own fast-reinit path, which sends SIF_CMDC_CHANGE_SADDR),
+    the slow first-time handshake path never sends an explicit
+    SIF_CMDC_INIT_CMD packet to the IOP -- the register writes alone
+    are apparently sufficient in 1.0's protocol.
+    8/16 functions landed byte-exact, plus .data (4B) and .bss
+    (616B) exact -- the .bss match validates the whole struct-layout
+    reconstruction above, not just its size, since every field-
+    accessing function (sceSifGetSreg, sceSifAddCmdHandler, etc.)
+    independently landed on the same offsets.  The other 8 are
+    structural matches with register/scheduling-only residuals, the
+    same accepted class as elsewhere in this tree, except
+    _sceSifCmdIntrHdlr (ref 70 / ours 60 instructions, ratio 0.28).
+    That gap is understood, not a behavior bug: the reference emits
+    a redundant `andi $a1,$v0,0xff` after an already-zero-extending
+    `lbu` (bitfield-read codegen being pessimistic), computes the
+    packet's quadword count via a 4-instruction `slt`/`movn` pattern
+    that always resolves to the same value as our direct
+    `(size+15)>>4`, and schedules the fcode-sign-test branch as a
+    plain `bgez` where ours becomes `bgezl` (branch-likely) because
+    GCC found a delay-slot filler only useful on one arm -- tried
+    both an if/else and an early-return/goto restructuring of the
+    dispatch code and neither reproduces the reference's plain-bgez
+    choice, so it's accepted as a residual rather than chased
+    further without the true original source.
+    sceSifWriteBackDCache is hand-transcribed asm (an 8x-unrolled
+    cache-writeback loop, not something a compiler would produce
+    from plain C) and lands at ref 43 / ours 42 instructions: the
+    reference has a second, unreachable `jr $ra` right after the
+    real epilogue, for no reason found in the logic -- transcribed
+    faithfully rather than replicated blind.
+    sifcmd.c is now in KERNLFUNCS; both libkernl.a and libkernl_sky.a
+    build clean with no new undefined symbols (sceSifSetDma/
+    isceSifSetDma/sceSifGetReg/sceSifSetReg/isceSifSetDChain, all
+    called here, are already provided byte-exact by klib.c).
