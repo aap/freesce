@@ -341,7 +341,7 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              AddIntcHandler2 AddDmacHandler2 \
              iGsPutIMR SetVSyncFlag \
              EndOfHeap _iWakeupThread \
-             deci2 tty eestub padstub eeloadfile klibinfo20 cache iopheap \
+             deci2 tty padstub eeloadfile klibinfo20 cache iopheap \
              filestub glue klib sifcmd sifrpc kprintf
 
 # 42 of klib.o's 130 names used to be separate per-function files here.
@@ -368,20 +368,6 @@ KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
 $(LIBDIR)/sky_%.o: %.c | $(LIBDIR)
 	$(CC) $(CFLAGS) -DFREESCE_SKY_STUBS -c $< -o $@
 
-# eestub.c's device table initialises function-pointer fields of different
-# signatures from the same _nodev/_nulldev helpers (the 1.0 source did the
-# same, uncasted; gcc 2.x accepted it silently).  gcc 15 rejects the
-# mismatch, so the ps2dev build needs the warning suppressed.  The SCE
-# build (2.9) compiles the file as-is, which is what the byte parity
-# against the 1.0 reference requires: casts would change the relocation
-# form (symbol+0 instead of section-relative) and break the .data match.
-ifeq ($(TOOLCHAIN),ps2dev)
-$(LIBDIR)/eestub.o: ee/src/lib/kernl/eestub.c | $(LIBDIR)
-	$(CC) $(CFLAGS) -Wno-incompatible-pointer-types -c $< -o $@
-
-$(LIBDIR)/sky_eestub.o: ee/src/lib/kernl/eestub.c | $(LIBDIR)
-	$(CC) $(CFLAGS) -DFREESCE_SKY_STUBS -Wno-incompatible-pointer-types -c $< -o $@
-endif
 
 $(LIBDIR)/libkernl.a: $(KERNLOBJS)
 	rm -f $@
@@ -508,24 +494,23 @@ test: libs check-irx
 				make F="$(FSDK)/ee/lib" SIM="$(FSDK)/ee/gcc/bin/ee-run" run'; \
 	fi
 
-# Byte-parity check for the 1.0-libkernl members (the eestub family).
+# Byte-parity check for the 1.0-libkernl members (the padstub family).
 # Builds the member with the genuine 1.0 builder (2.9-ee-990721 from
 # EB-S8220) and diffs it function-by-function against the DTL-S12000
 # reference objects.  Point PARITYREF at the extracted 1.0 archive.
 # PARITYREF20 is the same idea for the 2.0-vintage members landed so
-# far (eeloadfile.o, cache.o -- Milestone 1.5): extracted from
-# DTL-S12010.
+# far (eeloadfile.o, cache.o, iopheap.o, deci2.o, tty.o, glue.o,
+# filestub.o -- Milestone 1.5): extracted from DTL-S12010.
 PARITYCC ?= /u/aap/lib/ps2/EB-S8220/sce/ee/gcc/bin/ee-gcc
 PARITYREF ?= /u/aap/fun/toolps2/libdev-ref/kernl10
 PARITYREF20 ?= /u/aap/fun/toolps2/libdev-ref/kernl20
 
 kernl-check:
-	python3 scripts/memberdiff.py $(PARITYREF)/eestub.o ee/src/lib/kernl/eestub.c
 	python3 scripts/memberdiff.py $(PARITYREF)/padstub.o ee/src/lib/kernl/padstub.c
 	python3 scripts/memberdiff.py $(PARITYREF20)/eeloadfile.o ee/src/lib/kernl/eeloadfile.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/cache.o ee/src/lib/kernl/cache.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/iopheap.o ee/src/lib/kernl/iopheap.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF)/filestub.o ee/src/lib/kernl/filestub.c
+	python3 scripts/memberdiff.py $(PARITYREF20)/filestub.o ee/src/lib/kernl/filestub.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/tty.o ee/src/lib/kernl/tty.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/glue.o ee/src/lib/kernl/glue.c -I ee/include

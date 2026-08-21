@@ -1,20 +1,47 @@
-/* filestub.c -- 1.0 host file service backend (libkernl member
- * filestub.o).
+/* filestub.c -- 2.0 EE-side file I/O front end (libkernl member
+ * filestub.o).  Replaces 1.0's split: eestub.c's sce* dispatch layer
+ * (device table, new_iob/get_iob) is folded directly into this
+ * member, and its fs_* backend grows into the public sce* family
+ * itself -- there is no device table anymore, no "pads"/"pad"/""
+ * entries, and no indirection through function pointers: sceOpen
+ * etc. talk straight to the host file server (bind id 0x80000001,
+ * same as 1.0's "sim" device) with a hardcoded fno per operation
+ * (open=0, close=1, read=2, write=3, lseek=4).
  *
- * The fs_* half of the "sim" device table entry: DRFP requests over
- * SIF RPC to the host file server (bind fno dev->bind_fno =
- * 0x80000001).  fs_init binds + spins; fs_open packs the path (256-
- * char cap) + the masked iob flag, RPC fno iob->dev->open_fno, and stores
- * the host fd in iob->unk20; close/lseek/read/write send the fd,
- * position, buffer and size with the per-operation fnos; the async
- * mode bit is (u_char)(iob->flag >> 8) >> 7.  The read/write intr functions
- * copy the reply blocks to their uncached destinations.  fs_ioctl
- * cmd 1 polls sceSifCheckStatRpc into *arg (1 = busy, 0 = done).
+ * struct Iob shrinks from 1.0's 36 bytes to 16: just the host fd and
+ * the flag word survive from what this member touches (the trailing
+ * 8 bytes are never read or written by any function reversed here,
+ * kept as reserved rather than assumed dead).  sceOpen's return value
+ * is also simpler: a plain 0..15 index, not 1.0's `index | 0x10000`.
  *
- * Reversed from DTL-S12000 libkernl.a(filestub.o); built with
+ * Every RPC-issuing entry point shares one big scratch buffer
+ * (_send_data, sized for sceOpen's masked-flag-plus-1024-byte-path
+ * request, the largest use) and one small aligned(64) reply buffer
+ * (_rcv_data) -- the same "one shared buffer per member" idiom
+ * eeloadfile.o already established, not five separate named arrays
+ * like 1.0's filestub.c had (no more per-operation `pos` field to
+ * send either -- lseek/read/write no longer transmit a file
+ * position at all, matching sceLseek always going over RPC now
+ * rather than doing local position arithmetic the way 1.0's eestub.c
+ * did for SEEK_SET/SEEK_CUR).
+ *
+ * sceFsInit does a version handshake identical in shape to
+ * eeloadfile.o's _lf_bind: bind, then a one-shot fno=0xff RPC whose
+ * 4-byte reply is cached and later compared (_fs_version) against
+ * __ps2_klibinfo__+12.  errno is untouched anywhere in this member
+ * (confirmed: no relocation to it) -- every entry point returns its
+ * error code directly instead of 1.0's "set errno, return -1".
+ *
+ * new_iob brackets its scan with the same verified-disable bracket
+ * (`di; sync.p; retry until Status.EIE clears`, then unconditional
+ * `ei`) already landed this session in cache.c/tty.c, replacing 1.0's
+ * eestub.c doing the di/ei *around* the call instead of inside it.
+ *
+ * Reversed from DTL-S12010 libkernl.a(filestub.o); built with
  * 2.9-ee-990721 (make kernl-check).
  */
-#include "devtab.h"
+#include "libkernl.h"
+#include "sifdev.h"
 
 struct SifClient {		/* 1.0 sceSifClientData: 40 bytes, server @36 */
 	u_int sdat[2];
@@ -27,121 +54,195 @@ struct SifClient {		/* 1.0 sceSifClientData: 40 bytes, server @36 */
 	void *server;
 };
 
-extern int printf(const char *, ...);
+struct Iob {			/* 2.0 shape: 16 bytes, down from 1.0's 36 */
+	int   fd;		/* the host-side file descriptor */
+	u_int flag;		/* allocated marker | caller's open flags */
+	u_int reserved[2];	/* untouched by any function reversed here */
+};
+
+extern int sceSifInitRpc(u_int);
 extern int sceSifBindRpc(struct SifClient *, int, int);
 extern int sceSifCallRpc(struct SifClient *, int, int, void *, int,
                          void *, int, void *, void *);
 extern int sceSifCheckStatRpc(struct SifClient *);
+extern int sceSifWriteBackDCache(void *, int);
+extern int   memcmp(const void *, const void *, u_int);
+extern void *memcpy(void *, const void *, u_int);
+extern void *memset(void *, int, u_int);
 
-static struct SifClient cd;
-static u_int rdata[4] __attribute__((aligned(64)));
-static u_char _open_data[272] __attribute__((aligned(64)));	/* [0..3]=masked flag [4..259]=path */
-static u_int _close_data[4];	/* [0] = the host fd */
-static u_int _lseek_data[8];	/* [0]=fd [1]=offset [2]=base */
-static u_int _read_intr_data[12];	/* reply {size1,size2,dest1,dest2,..} */
-static u_int _read_data[8];	/* [0]=fd [1]=pos [2]=buf [3]=size [4]=intr */
-static u_int _write_data[9];	/* [0]=fd [1]=pos [2]=buf [3]=size [4]=n [5..8]=16B pad copy */
+extern char __ps2_klibinfo__[];
 
-int fs_init(struct Dev *dev)
+static int _fs_init_flg = 0;
+static u_char _send_data[1028];
+static u_int _rcv_data[4] __attribute__((aligned(64)));
+static u_char _intr_data[144] __attribute__((aligned(64)));
+static struct Iob _iob[16];
+static struct SifClient _cd;
+static u_char _fsversion[4];
+
+static struct Iob *
+new_iob(void)
 {
-	int r, i;
+	struct Iob *p;
 
-	goto l_bind;
-l_delay:
-	for (i = 0x100000; i != -1; i--)
-		;
-l_bind:
-	r = sceSifBindRpc(&cd, dev->bind_fno, 0);
-	if (r < 0) {
-		printf("bind errr\n");
-		for (;;)
-			;
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
+	for (p = _iob; p < _iob + 16; p++) {
+		if (p->flag == 0) {
+			p->flag = 0x10000000;
+			__asm__ volatile("ei" ::: "memory");
+			return p;
+		}
 	}
-	if (cd.server == 0)
-		goto l_delay;
-	dev->client = (u_int)&cd;
+	__asm__ volatile("ei" ::: "memory");
 	return 0;
 }
 
-static void fs_open_intr(int *d)
+static struct Iob *
+get_iob(int fd)
 {
-	int i;
-	u_char *p, *s;
-
-	d = (int *)(0x20000000 | (u_int)d);
-	if (d[0] > 0) {
-		s = (u_char *)(d + 4);
-		p = (u_char *)(0x20000000 | (u_int)d[2]);
-		for (i = 0; i < d[0]; i++)
-			p[i] = s[i];
-	}
-	if (d[1] > 0) {
-		s = (u_char *)(d + 8);
-		p = (u_char *)(0x20000000 | (u_int)d[3]);
-		for (i = 0; i < d[1]; i++)
-			p[i] = s[i];
-	}
+	if ((u_int)fd >= 16)
+		return 0;
+	return &_iob[fd];
 }
 
-int fs_open(struct Iob *iob, const u_char *path, int flag, int type)
+static int
+_fs_version(void)
+{
+	return memcmp(_fsversion, __ps2_klibinfo__ + 12, 4);
+}
+
+int
+sceFsReset(void)
+{
+	_fs_init_flg = 0;
+	memset(_fsversion, 0, 4);
+	return 0;
+}
+
+int
+sceFsInit(void)
 {
 	int r, i;
-	if (iob->dev->client == 0)
+	struct Iob *p;
+
+	sceSifInitRpc(0);
+	goto l_bind;
+l_delay:
+	i = 0x100000;
+	do {
+		i--;
+	} while (i != -1);
+l_bind:
+	r = sceSifBindRpc(&_cd, 0x80000001, 0);
+	if (r < 0)
 		return -1;
+	if (_cd.server == 0)
+		goto l_delay;
+	for (p = _iob; p < _iob + 16; p++)
+		p->flag = 0;
+	sceSifWriteBackDCache(_intr_data, 64);
+	r = sceSifCallRpc(&_cd, 0xff, 0, 0, 0, _rcv_data, 4, 0, 0);
+	if (r < 0)
+		return -SCE_ECALLMISS;
+	memcpy(_fsversion, _rcv_data, 4);
+	_fs_init_flg = 1;
+	return 0;
+}
+
+int
+sceOpen(const char *path, int flag)
+{
+	u_int *sd = (u_int *)_send_data;
+	struct Iob *iob;
+	int r, i;
+
+	if (_fs_init_flg == 0)
+		sceFsInit();
+	if (_fs_version() != 0)
+		return -SCE_EVERSIONMISS;
+	iob = new_iob();
+	if (iob == 0)
+		return -SCE_ENODEV;
 	i = 0;
-	_open_data[4] = path[0];
+	_send_data[4] = path[0];
 	if (path[0] != 0) {
 		do {
 			i++;
-			if (i >= 256)
+			if (i >= 1024)
 				break;
-			_open_data[4 + i] = path[i];
+			_send_data[4 + i] = path[i];
 		} while (path[i] != 0);
 	}
-	if (i == 256) {
-		i = 255;
-		_open_data[259] = 0;
+	if (i == 1024) {
+		i = 1023;
+		_send_data[1027] = 0;
 	}
-	*(u_int *)_open_data = iob->flag & 0x0fffffff;
-	r = sceSifCallRpc((void *)iob->dev->client, iob->dev->open_fno, 0,
-	                  _open_data, i + 5, rdata, 4, 0, 0);
+	sd[0] = (u_int)flag & 0x0fffffff;
+	r = sceSifCallRpc(&_cd, 0, 0, _send_data, i + 5, _rcv_data, 4, 0, 0);
 	if (r < 0)
 		return -1;
-	iob->unk20 = rdata[0];
-	return rdata[0];
+	if (_rcv_data[0] < 0) {
+		iob->flag = 0;
+		return _rcv_data[0];
+	}
+	iob->fd = _rcv_data[0];
+	iob->flag |= (u_int)flag;
+	return (int)(iob - _iob);
 }
 
-int fs_close(struct Iob *iob)
+int
+sceClose(int fd)
 {
+	u_int *sd = (u_int *)_send_data;
+	struct Iob *iob = get_iob(fd);
 	int r;
-	if (iob->dev->client == 0)
+
+	if (_fs_init_flg == 0)
 		return -1;
-	_close_data[0] = iob->unk20;
-	r = sceSifCallRpc((void *)iob->dev->client, iob->dev->close_fno,
-	                  (u_char)(iob->flag >> 8) >> 7,
-	                  _close_data, 4, rdata, 4, 0, 0);
+	if (iob == 0)
+		return -SCE_EBADF;
+	if (iob->flag == 0)
+		return -SCE_EBADF;
+	sd[0] = iob->fd;
+	r = sceSifCallRpc(&_cd, 1, 0, _send_data, 4, _rcv_data, 4, 0, 0);
 	if (r < 0)
 		return -1;
-	return rdata[0];
+	iob->flag = 0;
+	return _rcv_data[0];
 }
 
-int fs_lseek(struct Iob *iob, int offset, int base)
+int
+sceLseek(int fd, int offset, int base)
 {
+	u_int *sd = (u_int *)_send_data;
+	struct Iob *iob = get_iob(fd);
 	int r;
-	if (iob->dev->client == 0)
+
+	if (_fs_init_flg == 0)
 		return -1;
-	_lseek_data[0] = iob->unk20;
-	_lseek_data[1] = offset;
-	_lseek_data[2] = base;
-	r = sceSifCallRpc((void *)iob->dev->client, iob->dev->lseek_fno,
-	                  (u_char)(iob->flag >> 8) >> 7,
-	                  _lseek_data, 12, rdata, 4, 0, 0);
+	if (iob == 0)
+		return -SCE_EBADF;
+	if (iob->flag == 0)
+		return -SCE_EBADF;
+	sd[0] = iob->fd;
+	sd[1] = offset;
+	sd[2] = base;
+	r = sceSifCallRpc(&_cd, 4, (u_char)((uint64_t)iob->flag >> 8) >> 7,
+	                  _send_data, 12, _rcv_data, 4, 0, 0);
 	if (r < 0)
 		return -1;
-	return rdata[0];
+	{
+		u_int f = iob->flag & 0x8000;
+		if (f != 0)
+			return f;
+	}
+	return _rcv_data[0];
 }
 
-static void fs_read_intr(int *d)
+static void
+fs_read_intr(int *d)
 {
 	int i;
 	u_char *p, *s;
@@ -154,67 +255,112 @@ static void fs_read_intr(int *d)
 			p[i] = s[i];
 	}
 	if (d[1] > 0) {
-		s = (u_char *)(d + 8);
+		s = (u_char *)(d + 20);
 		p = (u_char *)(0x20000000 | (u_int)d[3]);
 		for (i = 0; i < d[1]; i++)
 			p[i] = s[i];
 	}
 }
 
-int fs_read(struct Iob *iob, void *buf, int size)
+int
+sceRead(int fd, void *buf, int size)
 {
-	int r;
-	if (iob->dev->client == 0)
+	u_int *sd = (u_int *)_send_data;
+	struct Iob *iob = get_iob(fd);
+	int r, mode;
+
+	if (_fs_init_flg == 0)
 		return -1;
-	_read_data[0] = iob->unk20;
-	_read_data[1] = iob->pos;
-	_read_data[2] = (u_int)buf;
-	_read_data[3] = size;
-	_read_data[4] = (u_int)_read_intr_data;
-	r = sceSifCallRpc((void *)iob->dev->client, iob->dev->read_fno,
-	                  (u_char)(iob->flag >> 8) >> 7,
-	                  _read_data, 20, rdata, 4, fs_read_intr,
-	                  _read_intr_data);
+	if (iob == 0)
+		return -SCE_EBADF;
+	if (iob->flag == 0)
+		return -SCE_EBADF;
+	sd[0] = iob->fd;
+	sd[1] = (u_int)buf;
+	sd[2] = size;
+	sd[3] = (u_int)_intr_data;
+	mode = (iob->flag & 0x8000) != 0;
+	if ((iob->flag & 0x20000000) == 0)
+		sceSifWriteBackDCache(buf, size);
+	sceSifWriteBackDCache(_intr_data, 144);
+	sceSifWriteBackDCache(_send_data, 16);
+	r = sceSifCallRpc(&_cd, 2, mode, _send_data, 16, _rcv_data, 4, fs_read_intr,
+	                  _intr_data);
 	if (r < 0)
 		return -1;
-	return rdata[0];
+	{
+		u_int f = iob->flag & 0x8000;
+		if (f != 0)
+			return f;
+	}
+	return _rcv_data[0];
 }
 
-int fs_write(struct Iob *iob, const void *buf, int size)
+int
+sceWrite(int fd, const void *buf, int size)
 {
-	int r, n, i;
+	u_int *sd = (u_int *)_send_data;
+	struct Iob *iob = get_iob(fd);
+	int r, n, mode;
 	u_char *p;
-	if (iob->dev->client == 0)
+
+	if (_fs_init_flg == 0)
 		return -1;
-	_write_data[0] = iob->unk20;
-	_write_data[1] = iob->pos;
-	_write_data[2] = (u_int)buf;
-	_write_data[3] = size;
+	if (iob == 0)
+		return -SCE_EBADF;
+	if (iob->flag == 0)
+		return -SCE_EBADF;
+	sd[0] = iob->fd;
+	sd[2] = size;
 	if (((u_int)buf & 0xf) != 0)
 		n = 16 - ((u_int)buf & 0xf);
-	else
+	else {
+		sd[1] = (u_int)buf;
 		n = 0;
+	}
 	if (size < n)
 		n = size;
-	_write_data[4] = n;
-	p = (u_char *)(0x20000000 | (u_int)buf);
-	for (i = 0; i < n; i++)
-		((u_char *)(_write_data + 5))[i] = p[i];
-	r = sceSifCallRpc((void *)iob->dev->client, iob->dev->write_fno,
-	                  (u_char)(iob->flag >> 8) >> 7,
-	                  _write_data, 36, rdata, 4, 0, 0);
+	mode = (iob->flag & 0x8000) != 0;
+	if ((iob->flag & 0x20000000) == 0)
+		sceSifWriteBackDCache((void *)buf, size);
+	buf = (const void *)(0x20000000 | (u_int)buf);
+	sd[3] = n;
+	p = (u_char *)buf;
+	if (n > 0) {
+		int i;
+		for (i = 0; i < n; i++)
+			_send_data[16 + i] = p[i];
+	}
+	r = sceSifCallRpc(&_cd, 3, mode, _send_data, 32, _rcv_data, 4, 0, 0);
 	if (r < 0)
 		return -1;
-	return rdata[0];
+	{
+		u_int f = iob->flag & 0x8000;
+		if (f != 0)
+			return f;
+	}
+	return _rcv_data[0];
 }
 
-int fs_ioctl(struct Iob *iob, int cmd, void *arg)
+int
+sceIoctl(int fd, int cmd, void *arg)
 {
+	struct Iob *iob = get_iob(fd);
+
+	if (_fs_init_flg == 0)
+		return -1;
+	if (iob == 0)
+		return -SCE_EBADF;
+	if (iob->flag == 0)
+		return -SCE_EBADF;
 	if (cmd == 1) {
-		if (sceSifCheckStatRpc((void *)iob->dev->client) == 0)
+		if (sceSifCheckStatRpc(&_cd) == 0)
 			*(u_int *)arg = 0;
 		else
 			*(u_int *)arg = cmd;
+		return 0;
 	}
-	return 0;
+	if ((iob->flag & 0x8000) != 0)
+		return 0;
+	return _rcv_data[0];
 }

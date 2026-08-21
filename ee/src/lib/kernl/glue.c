@@ -6,8 +6,9 @@
  *
  * There is no file system behind this backend -- open/stat/unlink set
  * EIO and fail, close/ioctl/lseek fail without touching errno. Files
- * come from the sceOpen() family (libdev's contract, eestub.o/
- * filestub.o) which applications call directly. write/read exist only
+ * come from the sceOpen() family (filestub.o's sce* front end, which
+ * absorbed eestub.o's device-table role entirely at 2.0 -- see
+ * filestub.c) which applications call directly. write/read exist only
  * to make stdio work: write takes fd 1/2, read takes fd 0, and the
  * first of either opens the TTY (sceTtyInit) and remembers it in one
  * shared flag, same as SCE's.

@@ -8,7 +8,7 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  6 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  7 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -20,27 +20,34 @@ method, decisions.  Update as members land.
   gaining a real work-area pointer 1.0 never had), `tty.o` (landed
   2026-08-21, third carryover: `sceTtyWrite`'s interrupt-disable is
   now verified rather than a bare `di`, matching cache.c's inlined
-  DIntr-shaped bracket), and `glue.o` (landed 2026-08-21, fourth
+  DIntr-shaped bracket), `glue.o` (landed 2026-08-21, fourth
   carryover: `VSyncSleepThread` is gone, `VSync2` moves in from a
   since-corrected `VSync2.c`, `sbrk` now queries `EndOfHeap()` under
-  the same verified-disable bracket).  The other 11 (5 carryovers that
-  need a full rebuild at 2.0's shape + 5 new members + 1 empty
-  placeholder) are NOT started.  Detail: "STATUS TABLE — SDK 2.0 /
-  Milestone 1.5" below.
+  the same verified-disable bracket), and `filestub.o` (landed
+  2026-08-21, fifth carryover and the biggest single-member landing
+  since eeloadfile.o: absorbs `eestub.o`'s entire device-dispatch role
+  -- now retired -- into a flat 8-fn `sce*` family with no more device
+  table, a 16-byte `Iob` down from 1.0's 36, and its own eeloadfile.o-
+  shaped version handshake).  The other 10 (4 carryovers that need a
+  full rebuild at 2.0's shape + 5 new members + 1 empty placeholder)
+  are NOT started.  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5"
+  below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
-  build from 1.0-vintage klib/kprintf/sifcmd/sifrpc/filestub (all
-  still the members LANDED under the 1.0 milestone, klib.c now minus
-  its old SyncDCache/iSyncDCache syscall slots) plus six 2.0-vintage
+  build from 1.0-vintage klib/kprintf/sifcmd/sifrpc (all still the
+  members LANDED under the 1.0 milestone, klib.c now minus its old
+  SyncDCache/iSyncDCache syscall slots) plus seven 2.0-vintage
   members: `eeloadfile.o` (replacing 1.0's `eeloadelf.o`, plus its
   link-completeness shim `klibinfo20.c`), `cache.o` (new at 2.0, no
-  1.0 file to replace), and `iopheap.o`/`deci2.o`/`tty.o`/`glue.o`
-  (all four rebuilt in place, same member name both vintages). This is
-  safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
-  see the mix column in the 2.0 status table for exactly which
-  vintage each currently-built member is.
+  1.0 file to replace), `filestub.o` (rebuilt in place, absorbing
+  1.0's `eestub.o` -- now retired -- along the way), and
+  `iopheap.o`/`deci2.o`/`tty.o`/`glue.o` (all four rebuilt in place,
+  same member name both vintages). This is safe because the SIF RPC
+  ABI didn't change between 1.0 and 2.0 — see the mix column in the
+  2.0 status table for exactly which vintage each currently-built
+  member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 11 remaining 2.0 members if 2.0-specific byte-parity becomes
+  of the 10 remaining 2.0 members if 2.0-specific byte-parity becomes
   a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
 
@@ -133,7 +140,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | kprintf.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | sifcmd.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
-| filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | not started | 1.0 (9-fn `fs_*` core) |
+| filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | **LANDED 2026-08-21** — 3/12 byte-exact, see "Milestone 1.5 filestub.o RESULTS" below | 2.0 |
 | iopheap.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — see "Milestone 1.5 iopheap.o RESULTS" below | 2.0 |
 | intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | not started | n/a (freesce's own per-function 1.0-shaped files fill these names today, see klib.o's row in the 1.0 table) |
 | thread.o    | NEW — InitThread, iWakeupThread, iRotateThreadReadyQueue | not started | n/a |
@@ -141,7 +148,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | tlbtrap.o   | NEW — kDebugException/kExitTLBHandler/kTLBException/xlaunch (TLB exception vectors) | not started | n/a |
 | iopreset.o  | NEW — rewrite (not rename) of eestub's IOP-facing half: sceSifRebootIop/ResetIop/SyncIop/IsAliveIop | not started | n/a |
 | iopinfo.o   | NEW but genuinely EMPTY compilation unit (0-byte .text/.data/.bss, archive placeholder) | **not needed** — nothing to reconstruct | n/a |
-| eestub.o    | GONE at 2.0 (sim-backend stub folded into filestub's grown `sce*` family) | n/a — retired concept, not a task | 1.0 (still shipped; only path to a `sce*` family until filestub.o is rebuilt) |
+| eestub.o    | GONE at 2.0 (sim-backend stub folded into filestub's grown `sce*` family) | n/a — retired concept, not a task | **retired 2026-08-21** (`git rm`, recoverable from history) now that filestub.o's own `sce*` family covers everything it provided |
 | padstub.o   | GONE at 2.0 (pad-backend stub, no replacement identified yet) | n/a — retired concept, not a task | 1.0 (still shipped) |
 
 ## Work order
@@ -199,13 +206,20 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          for 2.0, relocated to 2.4-forward/), and sbrk queries
          EndOfHeap() under the same verified-disable bracket cache.c/
          tty.c already use -- DONE 2026-08-21, 13/17 byte-exact, see
-         "Milestone 1.5 glue.o RESULTS" below.  Current per-member
-         status for all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 /
-         Milestone 1.5" above.  The other 11 members stay out of scope
-         for now; 1.0-vintage klib/kprintf/sifcmd/sifrpc/filestub mix
-         fine with 2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/
-         tty.o/glue.o since the SIF RPC ABI didn't change between 1.0
-         and 2.0.
+         "Milestone 1.5 glue.o RESULTS" below.  Fifth carryover the
+         same session, and the biggest single-member landing since
+         eeloadfile.o: filestub.o -- absorbs eestub.o's entire
+         device-dispatch role (now retired, `git rm`'d) into a flat
+         8-fn sce* family, no more device table, a 16-byte Iob down
+         from 1.0's 36, and its own eeloadfile.o-shaped version
+         handshake -- DONE 2026-08-21, 3/12 byte-exact, see "Milestone
+         1.5 filestub.o RESULTS" below.  Current per-member status for
+         all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone
+         1.5" above.  The other 10 members stay out of scope for now;
+         1.0-vintage klib/kprintf/sifcmd/sifrpc mix fine with
+         2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
+         glue.o/filestub.o since the SIF RPC ABI didn't change between
+         1.0 and 2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -852,3 +866,154 @@ future member removal can't silently leave a stale duplicate behind.
 Zero warnings on all three toolchains, both hardware and
 `-DFREESCE_SKY_STUBS` builds. `Makefile`'s `kernl-check` line
 repointed from `PARITYREF` (1.0) to `PARITYREF20` (2.0).
+
+## Milestone 1.5 filestub.o RESULTS (landed 2026-08-21)
+
+Seventh 2.0 member landed this session, and by far the biggest single
+landing since eeloadfile.o's original reconstruction: unlike every
+other carryover this session (a diff against the already-landed 1.0
+source), filestub.o's 2.0 shape required disassembling all 12
+functions close to from scratch, because the member's whole
+*architecture* changed, not just individual functions.
+
+**What changed, structurally:**
+
+- 1.0 split the file-I/O role across two members: `eestub.o` (the
+  public `sce*` front end, a device table dispatching to per-backend
+  function pointers -- "sim"/`fs_*`, "pads"/"pad"/`pad_*`, ""/
+  `_nodev`) and `filestub.o` (just the `fs_*` RPC backend, 9 static-
+  ish functions). 2.0 collapses this entirely: the device table,
+  `get_dev`, `_nodev`/`_nulldev` are all gone; `sceOpen`/`sceClose`/
+  `sceRead`/`sceWrite`/`sceLseek`/`sceIoctl` talk straight to the
+  host file server (bind id `0x80000001`, same as 1.0's "sim" slot)
+  with a **hardcoded fno per operation** (open=0, close=1, read=2,
+  write=3, lseek=4) instead of a per-device-table fno field. `pad`/
+  `pads` access has no replacement at 2.0 in this member at all --
+  matches the plan's pre-existing "padstub.o: GONE at 2.0, no
+  replacement identified" entry, now confirmed directly from the
+  object rather than inferred.
+- `struct Iob` shrinks from 1.0's 36 bytes to 16. Of that, only two
+  fields are ever touched by any function reversed here: the host fd
+  (offset 0) and the flag word (offset 4) -- the trailing 8 bytes are
+  never read or written, kept as `reserved` rather than assumed dead.
+  `sceOpen`'s return value simplifies too: a plain 0..15 index, not
+  1.0's `index | 0x10000`.
+- Every RPC-issuing entry point now shares ONE big scratch buffer
+  (`_send_data`, sized for `sceOpen`'s masked-flag-plus-1024-byte-path
+  request, the largest use) and one small `aligned(64)` reply buffer
+  (`_rcv_data`) -- the same "one shared buffer per member" idiom
+  eeloadfile.o already established at 2.0, replacing 1.0's five
+  separate named arrays (`_open_data`/`_close_data`/`_lseek_data`/
+  `_read_data`/`_write_data`). No more per-operation `pos` field is
+  sent either: `sceLseek` always goes over RPC now (no local
+  SEEK_SET/SEEK_CUR arithmetic the way 1.0's `eestub.c` sceLseek did),
+  and `sceRead`/`sceWrite` don't transmit a file position at all --
+  the host apparently tracks it now.
+- `sceFsInit` does a version handshake identical in shape to
+  eeloadfile.o's `_lf_bind`: bind to `0x80000001`, then a one-shot
+  `fno=0xff` RPC whose 4-byte reply is cached (`_fsversion`) and later
+  compared (`_fs_version`) against `__ps2_klibinfo__+12` on every
+  `sceOpen` call. It also does the *whole* 16-entry `Iob` zeroing pass
+  that 1.0's `new_iob()` did lazily on its first call -- moved here,
+  once, at init time -- and a defensive `sceSifWriteBackDCache` flush
+  of the read-intr reply area before any real I/O happens.
+- `errno` is untouched anywhere in this member (confirmed: no
+  relocation to it at all) -- every entry point returns its error
+  code directly (`-SCE_EBADF`, `-SCE_ENODEV`, `-SCE_EVERSIONMISS`,
+  `-SCE_ECALLMISS`, all already-defined `sifdev.h` constants whose
+  *numeric values* matched exactly once decoded from raw hex,
+  confirming the constants and not just guessing at names) instead of
+  1.0's "set the global `errno`, return -1".
+- `new_iob` brackets its scan with the same verified-disable bracket
+  (`di; sync.p; retry until Status.EIE clears`, then unconditional
+  `ei`) already landed this session in cache.c/tty.c/glue.c, replacing
+  1.0's `eestub.c` doing the di/ei *around* the call site instead of
+  inside the allocator itself.
+- `sceIoctl`'s `cmd != 1` path returns 0 if `iob->flag & 0x8000` is
+  set, otherwise the *stale* `_rcv_data[0]` left over from whatever
+  RPC this `iob` last issued -- reproduced as observed; 1.0's
+  `fs_ioctl` only ever handled `cmd == 1` and returned 0 for
+  everything else, so this is new (if slightly obscure) territory,
+  not a continuation of a documented 1.0 behaviour.
+- `sceLseek`/`sceRead`/`sceWrite` share a "if `iob->flag & 0x8000` is
+  set, return that value directly instead of the RPC reply" early-
+  return that 1.0 has no equivalent of; `sceClose` does not have this
+  check (its success path always clears `flag` and returns the RPC
+  reply, no early return).
+
+**Two real bugs found and fixed during reconstruction** (both would
+have been genuinely wrong at runtime if shipped uncorrected):
+
+1. First `sceOpen` draft dropped the priming store `_send_data[4] =
+   path[0]` that 1.0's `fs_open` already has (`_open_data[4] =
+   path[0];`, unconditional, before the `if (path[0] != 0)` guard) --
+   without it, a call with an ALREADY-empty path (`path[0] == 0`)
+   would leave the request buffer's path byte uninitialized instead
+   of NUL, corrupting whatever the host read as the filename length.
+   Found by comparing instruction-for-instruction against the
+   reference rather than trusting the first draft's plausible-looking
+   loop shape.
+2. `new_iob()`'s verified-disable bracket (`do { di; sync.p; } while
+   (_fs_eie());`) silently compiled to a real out-of-line function
+   *call* to `_fs_eie()` instead of inlining, because the file never
+   included `libkernl.h` (where `_fs_eie` is defined `static
+   __inline__`) -- an implicit K&R declaration papered over the
+   missing prototype at compile time with no error, only surfacing as
+   an unexpected 16-byte stack frame and a stray `jal` in the
+   diff. Fixed by adding the missing `#include`; this also improved
+   `sceIoctl`'s ratio from 0.71 to 0.79 and `get_iob` to fully EXACT,
+   confirming the same helper is used (successfully, once included)
+   elsewhere in this function too.
+
+**Header fix, not just a member fix:** `sifdev.h` declared `sceOpen`
+as `(const char *, int, ...)` -- variadic. The real object reads
+exactly 2 arguments; MIPS o32/EABI varargs functions must
+unconditionally spill their register-argument save area regardless of
+whether the body calls `va_start` (confirmed empirically: a trivial
+2-line variadic test function still spills 6 GPRs + 4 FPRs), which
+the reference object plainly does not do. `graph003.c`/`libgraph.c`
+already worked around this by declaring their own local 2-arg
+`extern` prototype rather than trusting `sifdev.h`'s, and 1.0's
+`eestub.c` (byte-exact, already landed) also only ever read 2 args --
+three independent pieces of evidence the header was simply wrong, not
+describing some other vintage's real ABI. Fixed by dropping the `...`
+in `sifdev.h`; this alone shrank `sceOpen`'s stack frame from 208
+bytes to 96 and closed most of its residual gap.
+
+**Result:** `get_iob`, `sceClose`, `sceFsReset` land fully **EXACT**;
+`.data`/`.bss` both EXACT (4B / 1596B -- the `.bss` layout matched on
+the first correctly-ordered attempt: `_send_data[1028]`,
+`_rcv_data[4]` `aligned(64)`, `_intr_data[144]` `aligned(64)`,
+`_iob[16]`, `_cd`, `_fsversion[4]`, in that declaration order, which
+the reference object's own retained local-symbol table happened to
+name for us -- `_send_data`/`_rcv_data`/`_intr_data`/`_iob`/`_cd`/
+`_fsversion`, SCE's real variable names, not guessed). The other 9
+functions carry register-allocation/scheduling residuals with
+instruction counts close to the reference throughout (28/28, 74/70,
+12/12, 96/92, 56/56, 36/40, 76/76, 98/94, 38/38) after fixing the two
+real bugs above and applying one more recurring, genuinely load-
+bearing source-shape fix: declaring the shared send-buffer as a local
+`u_int *sd = (u_int *)_send_data;` pointer at the *top* of each
+function (before the `get_iob`/flag-guard checks), matching the
+reference's own apparent scheduling of that address computation --
+this alone took `sceClose` from a 0.52-ratio structural residual to
+fully EXACT, and materially improved `sceLseek`/`sceOpen`/`sceRead`/
+`sceWrite` too.
+
+`make libs` builds `libkernl.a`/`libkernl_sky.a` clean with `eestub.c`
+fully removed from `KERNLFUNCS` (its own `-Wno-incompatible-pointer-
+types` special-case Makefile rules removed along with it, now dead)
+and no new undefined symbols beyond the expected set (confirmed with
+`ee-nm -u`: `memcmp`/`memcpy`/`memset`/`__ps2_klibinfo__`/
+`sceSifInitRpc`/`sceSifWriteBackDCache`/`sceSifCheckStatRpc` join the
+already-present `sceSifBindRpc`/`sceSifCallRpc`). `padstub.o` remains
+built and shipped (unaffected, still 1.0-vintage) but is now genuinely
+orphaned code -- nothing calls `pad_init`/`pad_open`/etc. any more,
+matching what the STATUS TABLE already said about it. Zero warnings
+on all three toolchains, both hardware and `-DFREESCE_SKY_STUBS`
+builds (no SKY-specific branch needed -- `new_iob`'s inlined `ei` is
+the same operation 1.0's `eestub.c` already did unconditionally with
+no SKY guard, on an already-shipped file, so the precedent carries
+over rather than needing new justification). `Makefile`'s
+`kernl-check` line repointed from `PARITYREF` (1.0) to `PARITYREF20`
+(2.0), and the `eestub.o` check line removed entirely.

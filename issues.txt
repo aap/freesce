@@ -1131,3 +1131,96 @@ robustness gaps in the verification tooling, not yet fixed.
     Zero warnings on all three toolchains, both hardware and
     -DFREESCE_SKY_STUBS builds. Makefile's kernl-check line repointed
     from PARITYREF (1.0) to PARITYREF20 (2.0).
+
+#28 filestub.o RECONSTRUCTED for SDK 2.0: fifth carryover, and the
+    biggest single-member landing since eeloadfile.o -- the member's
+    whole architecture changed, not just individual functions, so it
+    needed near-from-scratch disassembly of all 12 functions rather
+    than a diff against the already-landed 1.0 source.
+    Structural changes: 1.0 split file I/O across eestub.o (the sce*
+    front end, a device table dispatching to per-backend function
+    pointers -- "sim"/fs_*, "pads"/"pad"/pad_*, ""/_nodev) and
+    filestub.o (just the fs_* RPC backend). 2.0 collapses this
+    entirely: the device table, get_dev, _nodev/_nulldev are all gone;
+    sceOpen/sceClose/sceRead/sceWrite/sceLseek/sceIoctl talk straight
+    to the host file server (bind id 0x80000001, same as 1.0's "sim"
+    slot) with a hardcoded fno per operation (open=0, close=1, read=2,
+    write=3, lseek=4). pad/pads access has no replacement at 2.0 in
+    this member at all -- confirms directly from the object what the
+    plan already suspected about padstub.o.
+    struct Iob shrinks 36B->16B; only fd(0) and flag(4) are ever
+    touched by any function here, the trailing 8 bytes kept as
+    reserved. sceOpen's return simplifies to a plain 0..15 index (not
+    1.0's index|0x10000). Every RPC entry point now shares ONE big
+    scratch buffer (_send_data, sized for sceOpen's masked-flag-plus-
+    1024-byte-path request) and one small aligned(64) reply buffer
+    (_rcv_data) -- eeloadfile.o's "one shared buffer" idiom, replacing
+    1.0's five separate named arrays. No more per-op `pos` field sent
+    either: sceLseek always goes over RPC now (no local SEEK_SET/CUR
+    arithmetic), sceRead/sceWrite don't transmit position at all.
+    sceFsInit does a version handshake identical in shape to
+    eeloadfile.o's _lf_bind: bind, then a one-shot fno=0xff RPC whose
+    4-byte reply is cached and compared (_fs_version) against
+    __ps2_klibinfo__+12 on every sceOpen. It also does the WHOLE
+    16-entry Iob zeroing pass 1.0's new_iob() did lazily on first
+    call, moved here to run once at init. errno is untouched anywhere
+    in this member (no relocation to it) -- every entry point returns
+    its error code directly instead of 1.0's "set errno, return -1".
+    new_iob brackets its scan with the same verified-disable bracket
+    already landed this session in cache.c/tty.c/glue.c.
+    Two real bugs found and fixed:
+    (1) First sceOpen draft dropped the priming store
+    _send_data[4]=path[0] that 1.0's fs_open already has
+    (unconditional, before the path[0]!=0 guard) -- without it, an
+    already-empty path would leave the request buffer's path byte
+    uninitialized instead of NUL. Found by comparing instruction-for-
+    instruction against the reference.
+    (2) new_iob()'s verified-disable bracket silently compiled to a
+    real out-of-line call to _fs_eie() instead of inlining, because
+    the file never included libkernl.h (where _fs_eie is defined
+    static __inline__) -- an implicit K&R declaration papered over the
+    missing prototype with no compile error, only surfacing as an
+    unexpected 16-byte stack frame and a stray jal. Fixed by adding
+    the include; also improved sceIoctl and get_iob elsewhere in the
+    same file, confirming the same helper is used successfully once
+    actually included.
+    Header fix, not just a member fix: sifdev.h declared sceOpen as
+    (const char*, int, ...) -- variadic. The real object reads exactly
+    2 arguments; MIPS o32/EABI varargs functions must unconditionally
+    spill their register-argument save area regardless of whether the
+    body calls va_start (confirmed empirically with a trivial 2-line
+    variadic test function), which the reference plainly doesn't do.
+    graph003.c/libgraph.c already worked around this with their own
+    local 2-arg extern prototype, and 1.0's eestub.c (already landed,
+    byte-exact) also only ever read 2 args -- three independent pieces
+    of evidence the header was simply wrong. Fixed by dropping the
+    `...` in sifdev.h; alone shrank sceOpen's stack frame from 208
+    bytes to 96.
+    Result: get_iob, sceClose, sceFsReset land fully EXACT; .data/.bss
+    both EXACT (4B/1596B -- the .bss layout matched on the first
+    correctly-ordered attempt once declared in the right order:
+    _send_data/_rcv_data/_intr_data/_iob/_cd/_fsversion, SCE's real
+    variable names, recovered from the reference object's own retained
+    local symbol table rather than guessed). The other 9 functions
+    carry register-allocation/scheduling residuals with instruction
+    counts close to the reference throughout, after the two bug fixes
+    above and one more recurring, genuinely load-bearing fix: declaring
+    the shared send-buffer as a local `u_int *sd = (u_int*)_send_data;`
+    pointer at the TOP of each function (before the get_iob/flag-guard
+    checks), matching the reference's own scheduling of that address
+    computation -- took sceClose from a 0.52-ratio residual to fully
+    EXACT, and materially improved sceLseek/sceOpen/sceRead/sceWrite.
+    eestub.c fully removed from KERNLFUNCS (git rm, recoverable from
+    history) and its Makefile special-case build rules (-Wno-
+    incompatible-pointer-types) removed as dead code along with it.
+    make libs builds clean, no new undefined symbols beyond the
+    expected set (memcmp/memcpy/memset/__ps2_klibinfo__/
+    sceSifInitRpc/sceSifWriteBackDCache/sceSifCheckStatRpc joining the
+    already-present sceSifBindRpc/sceSifCallRpc). padstub.o remains
+    built and shipped but is now genuinely orphaned -- nothing calls
+    pad_init/pad_open/etc. any more, matching what the plan already
+    said about it. Zero warnings on all three toolchains, both
+    hardware and -DFREESCE_SKY_STUBS builds (no SKY-specific branch
+    needed -- new_iob's inlined `ei` is the same operation 1.0's
+    eestub.c already did unconditionally with no SKY guard on an
+    already-shipped file).
