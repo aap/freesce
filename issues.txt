@@ -1578,3 +1578,60 @@ robustness gaps in the verification tooling, not yet fixed.
     kernl-check suite; the only failure is kprintf.o's own pre-existing
     16B .rodata gap, confirmed via `git stash' to predate this
     session).
+
+#32 kprintf.o RECONSTRUCTED for SDK 2.0: eleventh Milestone 1.5
+    member, and the only carryover whose symbol table is byte-for-byte
+    identical between 1.0 and 2.0 (same 9 functions, no adds/drops --
+    `ee-nm' confirmed before touching anything).  Two real bugs, not
+    cosmetic residuals:
+    (1) scePrintf's output-hook leak.  Both vintages route output
+    through one file-static `_putchar' function pointer, statically
+    initialized to serialPutchar.  1.0's scePrintf sets
+    `_putchar = deci2Putchar' and never restores it (one `sw', no
+    matching `lw'/`sw' pair) -- confirmed directly from the object.
+    1.0's kprintf papers over the leak by unconditionally resetting
+    `_putchar = serialPutchar' on every single call, a redundant
+    self-store given `_putchar' already starts that way.  2.0 fixes
+    the actual bug: scePrintf now saves the old `_putchar' before
+    overwriting it and restores it after (`lw $s1,4($s0)' /
+    `sw $s1,4($s0)' bracketing the _printf call), so kprintf's
+    defensive reset becomes provably unnecessary and 2.0 drops it
+    entirely.  Reproduced by deleting kprintf's reset line and adding
+    save/restore to scePrintf; both hit the reference's exact
+    instruction count (14/14, 24/24).
+    (2) A genuine 990721-vs-991111 toolchain delta, the first evidence
+    of one anywhere in Milestone 1.5.  kprintf.o is the tree's only
+    member using C varargs, and that's exactly where the two compilers
+    diverge: 990721 conservatively saves the FP argument-shadow
+    registers (`swc1 $f12/$f14/$f16/$f18') in every variadic
+    function's prologue; 991111 doesn't.  Confirmed with an isolated
+    minimal-variadic-wrapper probe on both compilers, same flags: the
+    990721 build has the four swc1's, 991111's doesn't -- matching
+    1.0's real object (has them) and 2.0's real object (doesn't)
+    exactly.  .rodata also shrinks by exactly 16B between the two
+    references (same 74 relocations / 73-entry jump table both times,
+    so the switch itself is unchanged) -- exactly the size of the
+    duplicate-1e6-constant-pool residual this file's own header
+    comment already documented as 1.0-specific; gone under 991111, not
+    a source change.  Chronologically unsurprising: 1.0's disc predates
+    990721 (990721 = 1999-07-21) only slightly, 2.0's disc (Aug 2000)
+    had a year to move on, and 991111 (1999-11-11) is the very next
+    snapshot freesce already vendors (ee-gcc.git branch
+    2.9-ee-991111-01, installed at /usr/local/freesce/ee/gcc) and
+    turns out to be the right one.  Makefile's kernl-check now builds
+    kprintf.o's parity check with KERNL_CC=$(PARITYCC20B) against
+    $(PARITYREF20); every other member keeps the 990721 default.
+    Doesn't change what freesce ships -- production already builds
+    with freesce's own (991111) toolchain for every member -- only
+    which reference compiler the parity *check* uses for this one.
+    0/9 functions land byte-identical, but every function hits the
+    reference's exact instruction count except itof (dead code, same
+    finding as 1.0) and _printf (one extra saved register, the same
+    accepted allocator-coalescing gap already documented for 1.0,
+    apparently not closed by 991111 either).  Also fixed one small
+    unrelated pre-existing warning found while in the file: itof's
+    dead branch had `v = 1 << 52' (UB, 32-bit int shifted by 52);
+    changed to `1ULL << 52'.  Confirmed via `git stash' this predates
+    the session.  `make libs' builds both archives clean with zero
+    warnings; full kernl-check re-run shows no regressions in any of
+    the other 16 already-landed members.

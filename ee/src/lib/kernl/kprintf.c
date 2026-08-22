@@ -175,7 +175,7 @@ uint64_t itof(uint64_t x)
 		x = (uint64_t)((int64_t)x >> 12);
 		v = (e + 1023) << 52;
 	} else {
-		v = 1 << 52;	/* dead for int inputs (e <= 31) */
+		v = 1ULL << 52;	/* dead for int inputs (e <= 31) */
 	}
 	x |= sign | v;
 	if ((int64_t)x < 0) {
@@ -483,7 +483,6 @@ int kprintf(const char *fmt, ...)
 {
 	va_list ap;
 
-	_putchar = serialPutchar;
 	va_start(ap, fmt);
 	return _printf(fmt, (uint64_t *)ap);
 }
@@ -491,8 +490,12 @@ int kprintf(const char *fmt, ...)
 int scePrintf(const char *fmt, ...)
 {
 	va_list ap;
+	void (*old)(int) = _putchar;
+	int r;
 
 	_putchar = deci2Putchar;
 	va_start(ap, fmt);
-	return _printf(fmt, (uint64_t *)ap);
+	r = _printf(fmt, (uint64_t *)ap);
+	_putchar = old;
+	return r;
 }

@@ -525,6 +525,14 @@ test: libs check-irx
 PARITYCC ?= /u/aap/lib/ps2/EB-S8220/sce/ee/gcc/bin/ee-gcc
 PARITYREF ?= /u/aap/fun/toolps2/libdev-ref/kernl10
 PARITYREF20 ?= /u/aap/fun/toolps2/libdev-ref/kernl20
+# kprintf.o is the only libkernl member using C varargs, so it's the
+# first to expose a real 990721-vs-991111 codegen delta (dropped FP
+# shadow-arg save, tail-call shape) -- 2.0's kprintf.o byte-matches
+# 991111, not 990721.  Consistent with 2.0's disc (Aug 2000) postdating
+# 1.0's 990721 builder (Jul 1999): SCE's own build environment had
+# moved on by 2.0.  See "Milestone 1.5 kprintf.o RESULTS" in
+# LIBKERNL-PLAN.md.
+PARITYCC20B ?= /usr/local/freesce/ee/gcc/bin/ee-gcc
 
 kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/padstub.o ee/src/lib/kernl/padstub.c
@@ -543,6 +551,6 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF)/kprintf.o ee/src/lib/kernl/kprintf.c -I ee/include
+	KERNL_CC=$(PARITYCC20B) python3 scripts/memberdiff.py $(PARITYREF20)/kprintf.o ee/src/lib/kernl/kprintf.c -I ee/include
 
 .PHONY: all clean headers crt libs test check-irx kernl-check

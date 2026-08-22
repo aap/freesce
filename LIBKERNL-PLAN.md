@@ -55,13 +55,26 @@ method, decisions.  Update as members land.
   4-instruction stubs) over real privileged COP0 TLB-write bodies only
   reachable via a syscall-vector install table, plus `SetTLBHandler`/
   `SetDebugHandler`/`DumpTLB`.  Caught one genuine 990721 miscompile
-  along the way, not just a cosmetic residual — see issues.txt #31).
-  The other 5 (4 carryovers that still need a full rebuild at 2.0's
-  shape + 1 empty placeholder) are NOT started.  Detail: "STATUS
+  along the way, not just a cosmetic residual — see issues.txt #31),
+  and `kprintf.o` (landed 2026-08-21, eleventh, the last carryover
+  with an identical symbol set at both vintages — same 9 functions,
+  no adds/drops.  Two real bugs fixed: `scePrintf` used to leak its
+  `_putchar = deci2Putchar` override forever (never restored), forcing
+  every `kprintf()` to defensively reset `_putchar = serialPutchar` on
+  every call as a workaround; 2.0 fixes this at the root by having
+  `scePrintf` save/restore `_putchar` around its own call, letting
+  `kprintf()` drop the now-redundant reset.  Also the first member to
+  expose a real 990721-vs-991111 codegen delta: 2.0's `kprintf.o`
+  byte-matches freesce's own installed 991111 toolchain, not the
+  990721 parity compiler used everywhere else in this tree — see
+  "Milestone 1.5 kprintf.o RESULTS" below for why that's not
+  surprising). The other 3 real carryovers (klib/sifcmd/sifrpc still
+  need a full rebuild at 2.0's shape) plus the empty `iopinfo.o`
+  placeholder (no work needed) are NOT started.  Detail: "STATUS
   TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
-  build from 1.0-vintage klib/kprintf/sifcmd/sifrpc (all still the
+  build from 1.0-vintage klib/sifcmd/sifrpc (all still the
   members LANDED under the 1.0 milestone, klib.c now minus its old
   SyncDCache/iSyncDCache syscall slots, minus the 12 Intc/Dmac/Alarm
   names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
@@ -77,14 +90,17 @@ method, decisions.  Update as members land.
   `sceSifExitRpc`, directly into the still-1.0-vintage `sifrpc.c`),
   `tlbfunc.o`/`tlbtrap.o` (both new at 2.0, no 1.0 file to replace —
   TLB entry manipulation and the TLB-refill/debug exception vectors),
-  and `iopheap.o`/`deci2.o`/`tty.o`/`glue.o` (all four rebuilt in
-  place, same member name both vintages). This is
+  `iopheap.o`/`deci2.o`/`tty.o`/`glue.o` (all four rebuilt in
+  place, same member name both vintages), and `kprintf.o` (also
+  rebuilt in place, same member name both vintages, same 9-function
+  symbol set). This is
   safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
   see the mix column in the 2.0 status table for exactly which
   vintage each currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 7 remaining 2.0 members if 2.0-specific byte-parity becomes
-  a goal in its own right, or (b) jumping straight to Milestone 2 (2.4
+  of the 3 remaining 2.0 members (klib/sifcmd/sifrpc) if 2.0-specific
+  byte-parity becomes a goal in its own right, or (b) jumping straight
+  to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
 
 ## Version decision: 1.0 FIRST, then diff forward
@@ -184,7 +200,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | glue.o      | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 13/17 byte-exact, see "Milestone 1.5 glue.o RESULTS" below | 2.0 |
 | deci2.o     | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 10/10 byte-exact, see "Milestone 1.5 deci2.o RESULTS" below | 2.0 |
 | tty.o       | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 3/7 byte-exact, see "Milestone 1.5 tty.o RESULTS" below | 2.0 |
-| kprintf.o   | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| kprintf.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 0/9 byte-exact but kprintf/scePrintf hit exact instruction counts, see "Milestone 1.5 kprintf.o RESULTS" below | 2.0 |
 | sifcmd.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | **LANDED 2026-08-21** — 3/12 byte-exact, see "Milestone 1.5 filestub.o RESULTS" below | 2.0 |
@@ -301,15 +317,27 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          .data/.rodata/.bss sections EXACT), catching one genuine
          990721 miscompile (not just a cosmetic residual) along the
          way -- see "Milestone 1.5 tlbfunc.o + tlbtrap.o RESULTS" below
-         and issues.txt #31.  Current per-member status for all 17
+         and issues.txt #31.  Eleventh member, same session (later,
+         same day): kprintf.o -- the only carryover with an identical
+         symbol set at both vintages (no adds/drops, just per-function
+         codegen deltas), and the first member to expose a genuine
+         990721-vs-991111 toolchain delta: 2.0's kprintf.o byte-matches
+         freesce's own installed 991111, not the 990721 parity
+         compiler every other member in this tree matches.  Two real
+         bugs fixed (scePrintf's leaked _putchar override, kprintf's
+         now-redundant defensive reset) -- DONE 2026-08-21, 0/9
+         byte-exact but kprintf/scePrintf hit exact instruction counts
+         under 991111, see "Milestone 1.5 kprintf.o RESULTS" below and
+         issues.txt #32.  Current per-member status for all 17
          real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone 1.5"
-         above.  The other 5 members (4 carryovers + the empty
-         iopinfo.o placeholder) stay out of scope for now; 1.0-vintage
-         klib/kprintf/sifcmd/sifrpc (klib.c now missing 15 more names
+         above.  The other 3 members (klib/sifcmd/sifrpc carryovers,
+         full rebuild not started) plus the empty iopinfo.o placeholder
+         (no work needed) stay out of scope for now; 1.0-vintage
+         klib/sifcmd/sifrpc (klib.c now missing 15 more names
          than its 1.0 landing, see its own table row) mix fine with
          2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
          glue.o/filestub.o/intr.o/thread.o/iopreset.o/tlbfunc.o/
-         tlbtrap.o since the SIF RPC ABI didn't change between 1.0 and
+         tlbtrap.o/kprintf.o since the SIF RPC ABI didn't change between 1.0 and
          2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
@@ -1637,3 +1665,122 @@ any other member's `memberdiff.py` score (re-ran the full
 `kernl-check` suite; the only failure is `kprintf.o`'s own pre-existing
 16-byte `.rodata` gap, confirmed via `git stash` to predate this
 session, not a regression from this work).
+
+## Milestone 1.5 kprintf.o RESULTS (landed 2026-08-21)
+
+Eleventh member landed this session, and the only carryover whose
+symbol table is byte-for-byte identical between vintages: `ee-nm`
+against both `kernl10/kprintf.o` and `kernl20/kprintf.o` shows the
+same 9 functions (`_printf`, `kprintf`, `scePrintf`, `ftoi`, `itof`,
+`printfloat`, plus the local `kputchar`/`serialPutchar`/
+`deci2Putchar` backends), no adds, no drops -- every other 2.0
+carryover so far has grown or shrunk its symbol table. Picked as the
+next target for exactly that reason: the smallest possible diff
+surface among the three remaining real members (klib/sifcmd/sifrpc),
+since whatever changed had to be pure per-function content, not a new
+public entry point to design around.
+
+### Two real bugs, not cosmetic residuals
+
+1. **`scePrintf` leaked its output-hook override in 1.0; 2.0 fixes it
+   at the root.** Both vintages route all output through a single
+   file-static `void (*_putchar)(int)`, statically initialized to
+   `serialPutchar` (confirmed from `.data`'s own relocated initial
+   value, identical in both objects). 1.0's `scePrintf` sets
+   `_putchar = deci2Putchar` unconditionally and **never restores
+   it** -- confirmed directly from the object, no `lw`/`sw` pair
+   around the `_printf` call, just one `sw`. 1.0's `kprintf` papers
+   over this by defensively re-setting `_putchar = serialPutchar` on
+   *every single call*, even though `_putchar` already starts that
+   way from its own static initializer -- a redundant self-store that
+   only makes sense as a workaround for scePrintf's leak. 2.0 fixes
+   the actual bug: `scePrintf` now saves the old `_putchar` value
+   before overwriting it and restores it after the `_printf` call
+   returns (confirmed from the object: `lw $s1,4($s0)` before the
+   override, `sw $s1,4($s0)` after), making the override properly
+   scoped to the one call. With `scePrintf` no longer leaking state,
+   `kprintf`'s defensive reset became provably unnecessary and 2.0
+   drops it entirely (confirmed: 2.0's `kprintf` object code has no
+   `_putchar`-touching instructions at all). Reproduced by deleting
+   the `_putchar = serialPutchar;` line from `kprintf()` and adding
+   save/restore of a local `old` variable around `_printf()` in
+   `scePrintf()` -- both functions immediately hit the reference's
+   *exact* instruction count (14/14, 24/24) under the right compiler
+   (see next finding), leaving only register-allocation-class
+   residuals and a false-positive `jal`-target diff from the `kprintf`
+   size change shifting `_printf`'s own address.
+
+2. **The whole member byte-matches 991111, not 990721 -- the first
+   real evidence of a toolchain-vintage shift within Milestone 1.5.**
+   Every other 2.0 member landed so far matched with the same 990721
+   parity compiler 1.0 requires, because none of them exercise C
+   varargs. `kprintf.o` is the tree's only member that does
+   (`stdarg.h`, `va_start`/`...`), and that's exactly the codepath
+   where 990721 and freesce's own installed 991111 diverge: 990721
+   conservatively saves the FP argument-shadow registers
+   (`swc1 $f12/$f14/$f16/$f18`) in every variadic function's prologue
+   regardless of whether any caller could plausibly pass a float
+   through them; 991111 doesn't. Confirmed with an isolated probe
+   (minimal variadic wrapper, both compilers, same flags/e_flags): the
+   990721 build carries the four `swc1`s, the 991111 build doesn't --
+   matching 1.0's real object (has them) and 2.0's real object
+   (doesn't) exactly. `.rodata` also shrinks by exactly 16 bytes
+   between the two references (0x164 -> 0x154, same 74 relocations /
+   73-entry jump table both times, so the switch shape is unchanged);
+   that's precisely the size of the duplicate `1e6`-constant-pool
+   residual already documented as 1.0-specific in this file's own
+   header comment (two dead 8-byte pool entries) -- gone under 991111,
+   not a source change. Chronologically this isn't a surprise: 1.0's
+   disc predates the 990721 (1999-07-21) compiler snapshot only
+   slightly, while 2.0's disc (Aug 2000) had a full year to move on to
+   a later snapshot -- 991111 (1999-11-11) is the next one freesce
+   already vendors (`ee-gcc.git` branch `2.9-ee-991111-01`, installed
+   at `/usr/local/freesce/ee/gcc`), and it turns out to be the right
+   one. `kernl-check`'s `kprintf.o` line now builds with
+   `KERNL_CC=$(PARITYCC20B)` (`/usr/local/freesce/ee/gcc/bin/ee-gcc`)
+   against `$(PARITYREF20)/kprintf.o`, both new Makefile variables;
+   every other member keeps the 990721 default. This doesn't change
+   what freesce actually *ships* -- the production build already uses
+   freesce's own installed toolchain for every member, 991111 among
+   them -- it only changes which reference compiler the *parity check*
+   uses for this one member.
+
+### Remaining residuals (accepted class, not chased further)
+
+0/9 functions are byte-identical, but every function hits the
+reference's *exact instruction count* except `itof` (2 extra,
+confirmed dead code -- zero call sites in the real binary, same
+finding as the 1.0 landing) and `_printf` (378 ours / 370 ref, the
+same "one extra saved register, allocator doesn't coalesce the
+o/x/d/u cases' value+pointer pair" gap already documented and accepted
+for the 1.0 landing, evidently not closed by the 991111 switch
+either). `kputchar`/`serialPutchar`/`ftoi` are register-allocation-only
+deltas (ratio 0.3-0.6, same accepted class as elsewhere in this tree);
+`serialPutchar`'s specifically: the reference notices that on the
+`c != '\n'` path `$a0` already holds the right value for the trailing
+`kputchar(c)` tail-call and skips copying it through a callee-saved
+register, while ours still shuttles it through `$s0` unconditionally
+-- a real but minor missed-optimization gap, not a functional issue.
+`printfloat` (82 ours / 86 ref) and `_printf`'s tail-call shape were
+independently confirmed structurally right: both objects show the
+same two-exit frame-restore-then-`j` tail-call pattern for
+`printfloat`'s trailing `kprintf("e+%d",...)`/`kprintf("e%d",...)`
+calls, just with different register choices and (for `printfloat`) one
+`bgezl` (branch-likely) where the reference uses a plain `bltz` --
+the same delay-slot-fill-driven `.l`-form class already documented in
+this file's "eestub.o reconstruction findings" section.
+
+Also fixed one small pre-existing, unrelated warning found while in
+this file: `itof`'s dead branch had `v = 1 << 52;`, undefined behaviour
+in C (a 32-bit `int` shifted by 52) that 990721/991111 both warn on;
+changed to `1ULL << 52`. Confirmed via `git stash` that the warning
+predates this session (present in both the pre-session file and after
+reverting just this line) -- not something introduced by the
+`_putchar` fix, just adjacent tech debt worth closing while editing
+the same file. No behavioural change (the branch is dead for all real
+inputs, `e <= 31` for any `int` argument).
+
+`make libs` builds both `libkernl.a` and `libkernl_sky.a` clean with
+freesce's own installed (991111) toolchain -- zero warnings after the
+`itof` fix. Full `kernl-check` re-run confirms no regressions in any
+of the other 16 already-landed members (1.0's 12 plus 2.0's other 10).
