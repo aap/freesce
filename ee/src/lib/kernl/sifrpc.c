@@ -6,32 +6,94 @@
  *   [4] unused2 (always 0)        [5] uncached rdata table (_free_buffer)
  *   [6] rdata table slot count    [7] rdata table ring cursor
  *   [8] active server-queue list head
+ * 2.0 grows this to 11 words, splicing `ctab`/`ctablen' in between the
+ * rdata fields and the ring cursor (pushing rdataidx from word[7] to
+ * word[9] and actq from word[8] to word[10]) -- see "2.0 changes" below.
  * Cross-checked against ps2sdk's independently-written ee/kernel/src/
- * sifrpc.c, whose `struct rpc_data' has the *same* 9 fields in the same
- * order, plus two more (client_table/client_table_len) spliced in
- * between the rdata fields and the ring cursor -- ps2sdk's own comment
- * calls its matching pair "unused1"/"unused2", so 1.0 evidently predates
- * that addition and never uses them (confirmed: sceSifInitRpc leaves
- * both zeroed, and _sceRpcGetPacket's second allocation phase that reads
- * them is dead code in 1.0, since the table it would scan never gets a
- * pointer or a nonzero length).
+ * sifrpc.c, whose `struct rpc_data' has the exact same 11 fields in the
+ * same order (it calls the growth-1.0's-unused1/unused2 pair
+ * "unused1"/"unused2" too, and its own ctab equivalent
+ * "client_table"/"client_table_len" splices in at the identical
+ * position) -- confirming 1.0 predates the client-table addition and
+ * ps2sdk's modern layout already matches 2.0's, not something ps2sdk
+ * invented independently.
  *
- * Synchronization is thread-based, not semaphore-based: sifrpc.o imports
- * GetThreadId/SleepThread/iWakeupThread but neither CreateSema, WaitSema
- * nor iSignalSema -- confirmed by their total absence from the reference
- * object's relocation table.  This is a real 1.0-vs-later difference
- * from ps2sdk (which blocks on an ee_sema_t); freesce's own sifrpc.h
- * already anticipated this correctly (sceSifRpcData has a `tid' field
- * where ps2sdk's SifRpcHeader_t has `sema_id').
+ * Reconstructed from SCE's 1.0 sifrpc.o (DTL-S12000), then rebuilt at
+ * 2.0's shape (DTL-S12010) -- 0/9 byte-identical to 1.0.  Real changes,
+ * confirmed from the object and cross-checked against ps2sdk's
+ * independent reimplementation of the same features:
  *
- * There is only one allocation pool for client-side request packets
- * (_packet_buffer, 32 slots of 64 bytes each, tagged free/allocated via
- * a bit in each slot's rec_id word) and one ring buffer for server-side
- * response packets (_free_buffer, same size) -- not three tables like a
- * later SDK's pkt_table/rdata_table/client_table, consistent with the
- * unused1/unused2 finding above.
+ * (1) Client-side waits move from thread-based to semaphore-based.
+ *     1.0 imports GetThreadId/SleepThread/iWakeupThread; 2.0 drops
+ *     GetThreadId entirely and imports CreateSema/DeleteSema/WaitSema/
+ *     iSignalSema instead (confirmed via ee-nm's undefined-symbol
+ *     list on both objects) -- sceSifBindRpc/CallRpc/GetOtherData now
+ *     create a one-shot binary semaphore (maxCount=1, initCount=0),
+ *     wait on it, then delete it, instead of sleeping the calling
+ *     thread; _request_end signals it (`iSignalSema') instead of
+ *     waking a thread.  The server-dispatch side (sceSifRegisterRpc/
+ *     SetRpcQueue/GetNextRequest/RpcLoop, `iWakeupThread'/`SleepThread'
+ *     via each queue's own `key' field) is UNCHANGED -- confirmed both
+ *     names are still imported at 2.0.  freesce's own sifrpc.h already
+ *     anticipated this (renamed `tid' -> `sema_id' this session; the
+ *     field's offset/size are unchanged, just its runtime meaning).
+ * (2) A new per-client response-packet table (`ctab'/`ctablen', backed
+ *     by a new static `_free_buffer2' -- SCE's own name, recovered from
+ *     the reference object's retained local symbol table, not guessed)
+ *     lets a CALL response go straight to the slot matching the
+ *     client's own request-packet index, instead of always cycling
+ *     through the shared `_free_buffer' ring.  `_sceRpcGetPacket' now
+ *     stamps a freshly-allocated packet's `recid' with its slot index
+ *     packed into the upper 16 bits plus a new `PACKET_F_CTAB' tag bit
+ *     (0/9 byte-identical to 1.0's simple `recid |= PACKET_F_ALLOC'
+ *     read-modify-write); `_request_call' copies that `recid' into
+ *     `sd->rid' (a real, non-cosmetic one-line addition, confirmed
+ *     against ps2sdk's own `sd->rid = request->rec_id;'); a new
+ *     `_sceRpcGetFPacket2' either indexes directly into `ctab' (when
+ *     `PACKET_F_CTAB' is set and the index is in range) or falls back
+ *     to the original `_sceRpcGetFPacket' otherwise; `sceSifExecRequest'
+ *     picks between the two based on `sd->rid & PACKET_F_CTAB'.  `_data_
+ *     table's dead unused1/unused2 second-table fallback scan in
+ *     `_sceRpcGetPacket' is dropped along with this (it never had a
+ *     live second table in 1.0 either).  This mechanism activates for
+ *     every genuine client call (the tag bit is set unconditionally by
+ *     `_sceRpcGetPacket'); `_request_bind'/`_request_rdata' are
+ *     unchanged and still call the original `_sceRpcGetFPacket'
+ *     directly, so BIND/RDATA responses still share the one ring.
+ * (3) `sceSifCallRpc's blocking path sets `call->rmode' to a plain
+ *     constant 1 instead of 1.0's `call->rmode = cd->rpcd.tid =
+ *     GetThreadId();' (which happened to reuse the raw thread id as
+ *     the "someone's listening" flag `sceSifExecRequest' tests) -- a
+ *     real behavioural cleanup, not just the tid->sema_id rename,
+ *     since a semaphore id isn't guaranteed nonzero-safe as a boolean
+ *     the way this code path used to (mis)use a thread id.
+ * (4) `sceSifInitRpc' gains a proper IOP-independent fast-reinit guard,
+ *     `SIF_SYSREG_RPCINIT' (a new <sif.h> constant, same idea as
+ *     SUBADDR/MAINADDR): if already set, skip the whole readiness
+ *     announce+wait; otherwise send a `SIF_CMDC_INIT_CMD'-shaped packet
+ *     (`opt=1', reusing the existing INIT_CMD dispatch sceSifInitCmd's
+ *     own handshake also uses, tagged to distinguish "RPC layer is up"
+ *     from "CMD layer is up") in place of 1.0's SET_SREG-abuse trick,
+ *     still followed by the same `sceSifGetSreg(0)' spin-wait for the
+ *     IOP's reply, then latches the new register.  Confirmed bit-for-
+ *     bit against ps2sdk's own `sceSifInitRpc', which does exactly
+ *     this (`SIF_SYSREG_RPCINIT'/`cmdp[3]=1'/`SIF_CMD_INIT_CMD').  The
+ *     announce packet reuses `_pckt_buffer's second slot as scratch
+ *     (cached address, matching the existing 1.0 fast-reinit trick's
+ *     own reuse of packet-pool memory before any real RPC is live).
+ *     `sceSifExitRpc' (added in the iopreset.o session, before this
+ *     file had a real 2.0 shape to check it against) is confirmed
+ *     byte-for-byte correct as already written -- no change needed.
+ * (5) A real bug, not a 2.0 change, found while rebuilding this exact
+ *     function for 2.0: 1.0's (and 2.0's) real `sceSifGetOtherData'
+ *     sets `other->pktaddr = other;' right after allocating the
+ *     packet -- confirmed present in BOTH reference objects -- but the
+ *     1.0 landing's C source never had this line.  Added here (fixes
+ *     both vintages at once, since this file replaces the shipped
+ *     1.0-vintage source entirely).
  *
- * Reconstructed from SCE's 1.0 sifrpc.o (DTL-S12000).
+ * Reconstructed from SCE's 1.0 sifrpc.o (DTL-S12000), then rebuilt at
+ * 2.0's shape (DTL-S12010, this session).
  */
 #include "libkernl.h"
 #include "eekernel.h"
@@ -43,6 +105,11 @@
 
 #define RPC_PACKET_SIZE	64
 #define PACKET_F_ALLOC	0x01U
+/* NEW at 2.0: tags a packet as eligible for the ctab fast path (see
+ * the "2.0 changes" note above) -- unconditionally set alongside
+ * PACKET_F_ALLOC by _sceRpcGetPacket, so it's really a version marker
+ * more than a real per-packet flag. */
+#define PACKET_F_CTAB	0x04U
 
 /* system function codes for the RPC layer's own SIF commands; 0xb is
  * not used by anything in this object */
@@ -112,6 +179,8 @@ typedef struct {
 	int	unused2;
 	void	*rdatatab;	/* uncached _free_buffer */
 	int	rdatatablen;
+	void	*ctab;		/* uncached _free_buffer2 -- NEW at 2.0 */
+	int	ctablen;	/* NEW at 2.0 */
 	int	rdataidx;
 	sceSifQueueData *actq;
 } _RpcData;
@@ -119,6 +188,7 @@ typedef struct {
 static int _sceSifInitCheck = 0;
 static char _packet_buffer[32 * RPC_PACKET_SIZE];
 static char _free_buffer[32 * RPC_PACKET_SIZE];
+static char _free_buffer2[32 * RPC_PACKET_SIZE];
 static _RpcData _data_table;
 
 static void _request_end(void *packet, void *data);
@@ -132,16 +202,21 @@ static void _request_rdata(void *packet, void *data);
 
 /* Client-side allocator: scan a table of RPC_PACKET_SIZE slots for one
  * whose rec_id doesn't have PACKET_F_ALLOC set, claim it, and stamp in
- * a fresh pid.  Tries _data_table.pkttab first, then a second table
- * (unused1/unused2) that 1.0 never actually points anywhere -- see the
- * comment at the top of this file. */
+ * a fresh pid.  2.0 drops 1.0's second-table fallback scan (unused1/
+ * unused2 never pointed anywhere real in 1.0 either -- see the struct
+ * comment above) and, on finding a free slot, stamps recid with the
+ * slot's own index (upper 16 bits) plus PACKET_F_CTAB in place of 1.0's
+ * plain `|= PACKET_F_ALLOC' -- see the "2.0 changes" note at the top of
+ * this file for what reads that index back out. */
 static void *
 _sceRpcGetPacket(_RpcData *rd)
 {
 	_RpcPktHdr *pkt;
 	int len, i;
 
-	__asm__ __volatile__("di");
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
 
 	len = rd->pkttablen;
 	if (len > 0) {
@@ -150,7 +225,7 @@ _sceRpcGetPacket(_RpcData *rd)
 			if (!(pkt->recid & PACKET_F_ALLOC)) {
 				int pid = rd->pid;
 
-				pkt->recid |= PACKET_F_ALLOC;
+				pkt->recid = (i << 16) | PACKET_F_CTAB | PACKET_F_ALLOC;
 				if (pid) {
 					rd->pid = pid + 1;
 				} else {
@@ -159,35 +234,13 @@ _sceRpcGetPacket(_RpcData *rd)
 				}
 				pkt->rpcid = pid;
 				pkt->pktaddr = pkt;
-				__asm__ __volatile__("ei");
+				__asm__ volatile("ei" ::: "memory");
 				return pkt;
 			}
 		}
 	}
 
-	len = rd->unused2;
-	if (len > 0) {
-		pkt = (_RpcPktHdr *)rd->unused1;
-		for (i = 0; i < len; i++, pkt = (_RpcPktHdr *)((char *)pkt + RPC_PACKET_SIZE)) {
-			if (!(pkt->recid & PACKET_F_ALLOC)) {
-				int pid = rd->pid;
-
-				pkt->recid |= PACKET_F_ALLOC;
-				if (pid) {
-					rd->pid = pid + 1;
-				} else {
-					rd->pid = pid + 2;
-					pid = 1;
-				}
-				pkt->rpcid = pid;
-				pkt->pktaddr = pkt;
-				__asm__ __volatile__("ei");
-				return pkt;
-			}
-		}
-	}
-
-	__asm__ __volatile__("ei");
+	__asm__ volatile("ei" ::: "memory");
 	return 0;
 }
 
@@ -211,6 +264,19 @@ _sceRpcGetFPacket(_RpcData *rd)
 	return (char *)rd->rdatatab + idx * RPC_PACKET_SIZE;
 }
 
+/* NEW at 2.0: a per-client-slot counterpart to _sceRpcGetFPacket, used
+ * for CALL responses (see sceSifExecRequest) so a response goes to the
+ * slot matching the client's own request-packet index instead of
+ * always cycling through the shared ctab ring -- falls back to the
+ * original allocator when the index is invalid or out of range. */
+static void *
+_sceRpcGetFPacket2(_RpcData *rd, int idx)
+{
+	if (idx < 0 || idx >= rd->ctablen)
+		return _sceRpcGetFPacket(rd);
+	return (char *)rd->ctab + idx * RPC_PACKET_SIZE;
+}
+
 /* ------------------------------------------------------------------ *
  * init/exit
  * ------------------------------------------------------------------ */
@@ -218,13 +284,23 @@ _sceRpcGetFPacket(_RpcData *rd)
 void
 sceSifInitRpc(uint32_t mode)
 {
-	if (_sceSifInitCheck)
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
+
+	if (_sceSifInitCheck) {
+		__asm__ volatile("ei" ::: "memory");
 		return;
+	}
 	_sceSifInitCheck = 1;
 
 	sceSifInitCmd();
 
-	__asm__ __volatile__("di");
+	__asm__ volatile("ei" ::: "memory");
+
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
 
 	_data_table.pid = 1;
 	_data_table.pkttab = UNCACHED(_packet_buffer);
@@ -233,6 +309,8 @@ sceSifInitRpc(uint32_t mode)
 	_data_table.unused2 = 0;
 	_data_table.rdatatab = UNCACHED(_free_buffer);
 	_data_table.rdatatablen = 32;
+	_data_table.ctab = UNCACHED(_free_buffer2);
+	_data_table.ctablen = 32;
 	_data_table.rdataidx = 0;
 
 	sceSifAddCmdHandler(SIF_CMDC_RPC_END, _request_end, &_data_table);
@@ -240,24 +318,32 @@ sceSifInitRpc(uint32_t mode)
 	sceSifAddCmdHandler(SIF_CMDC_RPC_CALL, _request_call, &_data_table);
 	sceSifAddCmdHandler(SIF_CMDC_RPC_RDATA, _request_rdata, &_data_table);
 
-	__asm__ __volatile__("ei");
+	__asm__ volatile("ei" ::: "memory");
 
-	/* Announce readiness by (ab)using the existing SET_SREG system
-	 * command to set our softreg[0] to 1, then wait for the IOP's
-	 * RPC layer to reciprocate the same way -- no dedicated
-	 * handshake command, unlike sceSifInitCmd's own IOP exchange.
-	 * Reuses _packet_buffer itself for the packet, the same trick
-	 * sceSifInitCmd's own fast-reinit path uses -- no RPCs are live
-	 * yet at this point in init, so slot 0 is free to borrow. */
+	/* 2.0: a proper IOP-side latch (SIF_SYSREG_RPCINIT) short-circuits
+	 * the whole announce+wait below when the IOP's RPC layer is
+	 * already up from an earlier sceSifInitRpc() -- 1.0 has no such
+	 * check and always re-announces. */
+	if (sceSifGetReg(SIF_SYSREG_RPCINIT))
+		return;
+
+	/* Announce readiness with a SIF_CMDC_INIT_CMD packet (opt=1,
+	 * distinguishing "RPC layer is up" from sceSifInitCmd's own use of
+	 * the same command with opt=0), then wait for the IOP's RPC layer
+	 * to reciprocate via softreg[0] -- 1.0 abuses SET_SREG for the
+	 * announce instead, no dedicated command.  Reuses _packet_buffer's
+	 * second slot as scratch (cached address) -- no RPCs are live yet
+	 * at this point in init, the same trick 1.0's fast-reinit path
+	 * already uses on _packet_buffer itself. */
 	{
-		sceSifCmdSRData *packet = (sceSifCmdSRData *)_packet_buffer;
+		sceSifCmdHdr *packet = (sceSifCmdHdr *)(_packet_buffer + RPC_PACKET_SIZE);
 
-		packet->rno = 0;
-		packet->value = 1;
-		sceSifSendCmd(SIF_CMDC_SET_SREG, packet, sizeof *packet, 0, 0, 0);
+		packet->opt = 1;
+		sceSifSendCmd(SIF_CMDC_INIT_CMD, packet, sizeof *packet, 0, 0, 0);
 	}
 	while (!sceSifGetSreg(0))
 		;
+	sceSifSetReg(SIF_SYSREG_RPCINIT, 1);
 }
 
 /* NEW at 2.0 -- 1.0's sifrpc.o has no sceSifExitRpc at all (confirmed:
@@ -301,8 +387,8 @@ _request_end(void *packet, void *data)
 		cd = request->cd;
 	}
 
-	if (cd->rpcd.tid >= 0)
-		iWakeupThread(cd->rpcd.tid);
+	if (cd->rpcd.sema_id >= 0)
+		iSignalSema(cd->rpcd.sema_id);
 
 	_sceRpcFreePacket(cd->rpcd.paddr);
 	cd->rpcd.paddr = 0;
@@ -379,6 +465,7 @@ _request_call(void *packet, void *data)
 	sd->receive = request->recvbuf;
 	sd->rsize = request->recvsize;
 	sd->rmode = request->rmode;
+	sd->rid = request->recid;
 
 	if (base->key < 0 || base->active != 0)
 		return;
@@ -425,17 +512,24 @@ sceSifBindRpc(sceSifClientData *cd, uint32_t sid, uint32_t mode)
 	bind->cd = cd;
 
 	if (!(mode & SIF_RPCM_NOWAIT)) {
-		cd->rpcd.tid = GetThreadId();
+		struct SemaParam sp;
+
+		sp.maxCount = 1;
+		sp.initCount = 0;
+		cd->rpcd.sema_id = CreateSema(&sp);
+		if (cd->rpcd.sema_id < 0)
+			return -3;
 		if (!sceSifSendCmd(SIF_CMDC_RPC_BIND, bind, RPC_PACKET_SIZE, 0, 0, 0))
 			return -2;
 	} else {
-		cd->rpcd.tid = -1;
+		cd->rpcd.sema_id = -1;
 		if (!sceSifSendCmd(SIF_CMDC_RPC_BIND, bind, RPC_PACKET_SIZE, 0, 0, 0))
 			return -2;
 		return 0;
 	}
 
-	SleepThread();
+	WaitSema(cd->rpcd.sema_id);
+	DeleteSema(cd->rpcd.sema_id);
 	return 0;
 }
 
@@ -453,20 +547,28 @@ sceSifGetOtherData(sceSifReceiveData *rd, void *src, void *dest, int size, uint3
 	other->src = src;
 	other->dest = dest;
 	other->size = size;
+	other->pktaddr = other;
 	other->recvbuf = rd;
 
 	if (!(mode & SIF_RPCM_NOWAIT)) {
-		rd->rpcd.tid = GetThreadId();
+		struct SemaParam sp;
+
+		sp.maxCount = 1;
+		sp.initCount = 0;
+		rd->rpcd.sema_id = CreateSema(&sp);
+		if (rd->rpcd.sema_id < 0)
+			return -3;
 		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0))
 			return -2;
 	} else {
-		rd->rpcd.tid = -1;
+		rd->rpcd.sema_id = -1;
 		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0))
 			return -2;
 		return 0;
 	}
 
-	SleepThread();
+	WaitSema(rd->rpcd.sema_id);
+	DeleteSema(rd->rpcd.sema_id);
 	return 0;
 }
 
@@ -503,17 +605,27 @@ sceSifCallRpc(sceSifClientData *cd, uint32_t rpc_number, uint32_t mode,
 
 	if (mode & SIF_RPCM_NOWAIT) {
 		call->rmode = end_function ? 1 : 0;
-		cd->rpcd.tid = -1;
+		cd->rpcd.sema_id = -1;
 		if (!sceSifSendCmd(SIF_CMDC_RPC_CALL, call, RPC_PACKET_SIZE, sendbuf, cd->buff, ssize))
 			return -2;
 		return 0;
 	}
 
-	call->rmode = cd->rpcd.tid = GetThreadId();
+	{
+		struct SemaParam sp;
+
+		sp.maxCount = 1;
+		sp.initCount = 0;
+		cd->rpcd.sema_id = CreateSema(&sp);
+		if (cd->rpcd.sema_id < 0)
+			return -3;
+	}
+	call->rmode = 1;
 	if (!sceSifSendCmd(SIF_CMDC_RPC_CALL, call, RPC_PACKET_SIZE, sendbuf, cd->buff, ssize))
 		return -2;
 
-	SleepThread();
+	WaitSema(cd->rpcd.sema_id);
+	DeleteSema(cd->rpcd.sema_id);
 	return 0;
 }
 
@@ -537,7 +649,9 @@ sceSifSetRpcQueue(sceSifQueueData *qd, int tid)
 {
 	sceSifQueueData *queue;
 
-	__asm__ __volatile__("di");
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
 
 	qd->key = tid;
 	qd->active = 0;
@@ -555,7 +669,7 @@ sceSifSetRpcQueue(sceSifQueueData *qd, int tid)
 		queue->next = qd;
 	}
 
-	__asm__ __volatile__("ei");
+	__asm__ volatile("ei" ::: "memory");
 }
 
 void
@@ -564,7 +678,9 @@ sceSifRegisterRpc(sceSifServeData *sd, uint32_t sid, sceSifRpcFunc func,
 {
 	sceSifServeData *server;
 
-	__asm__ __volatile__("di");
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
 
 	sd->next = 0;
 	sd->link = 0;
@@ -584,7 +700,65 @@ sceSifRegisterRpc(sceSifServeData *sd, uint32_t sid, sceSifRpcFunc func,
 		qd->link = sd;
 	}
 
-	__asm__ __volatile__("ei");
+	__asm__ volatile("ei" ::: "memory");
+}
+
+/* NEW at 2.0 -- absent from 1.0's symbol table entirely.  A plain
+ * unlink-by-value scan, corroborated against ps2sdk's independent
+ * sceSifRemoveRpc (same algorithm and return value, its own server
+ * cursor). */
+sceSifServeData *
+sceSifRemoveRpc(sceSifServeData *sd, sceSifQueueData *qd)
+{
+	sceSifServeData *server;
+
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
+
+	server = qd->link;
+	if (server == sd) {
+		qd->link = server->link;
+	} else {
+		while (server != 0) {
+			if (server->link == sd) {
+				server->link = sd->link;
+				break;
+			}
+			server = server->link;
+		}
+	}
+
+	__asm__ volatile("ei" ::: "memory");
+	return server;
+}
+
+/* NEW at 2.0, alongside sceSifRemoveRpc -- same unlink-by-value shape,
+ * over _data_table.actq instead of a server chain. */
+sceSifQueueData *
+sceSifRemoveRpcQueue(sceSifQueueData *qd)
+{
+	sceSifQueueData *queue;
+
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
+
+	queue = _data_table.actq;
+	if (queue == qd) {
+		_data_table.actq = queue->next;
+	} else {
+		while (queue != 0) {
+			if (queue->next == qd) {
+				queue->next = qd->next;
+				break;
+			}
+			queue = queue->next;
+		}
+	}
+
+	__asm__ volatile("ei" ::: "memory");
+	return queue;
 }
 
 sceSifServeData *
@@ -592,7 +766,9 @@ sceSifGetNextRequest(sceSifQueueData *qd)
 {
 	sceSifServeData *sd;
 
-	__asm__ __volatile__("di");
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
 
 	sd = qd->start;
 	if (!sd) {
@@ -628,7 +804,25 @@ sceSifExecRequest(sceSifServeData *sd)
 	if (rsize > 0)
 		sceSifWriteBackDCache(rec, rsize);
 
-	rend = _sceRpcGetFPacket(&_data_table);
+	/* NEW at 2.0: this whole allocation choice is now a critical
+	 * section (1.0 leaves _sceRpcGetFPacket's ring-cursor update
+	 * unprotected here, racing against _request_bind/_request_rdata
+	 * calling it from DMAC5 interrupt context).  sd->rid still holds
+	 * the client's packed slot index at this point -- see
+	 * _request_call and the "2.0 changes" note at the top of this
+	 * file -- before being overwritten below with the real DMA/send
+	 * id. */
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
+
+	if (sd->rid & PACKET_F_CTAB)
+		rend = _sceRpcGetFPacket2(&_data_table, (int)(sd->rid >> 16));
+	else
+		rend = _sceRpcGetFPacket(&_data_table);
+
+	__asm__ volatile("ei" ::: "memory");
+
 	rend->cd = sd->client;
 	rend->cid = SIF_CMDC_RPC_CALL;
 

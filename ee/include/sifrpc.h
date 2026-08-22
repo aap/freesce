@@ -18,7 +18,7 @@ extern "C" {
 typedef struct _sif_rpc_data {
     void     *paddr;                /* packet address */
     uint32_t  pid;                  /* packet id      */
-    int       tid;                  /* thread id      */
+    int       sema_id;              /* wait semaphore (2.0; 1.0 held a thread id here instead) */
     uint32_t  mode;                 /* call mode      */
 } sceSifRpcData;
 

@@ -1723,3 +1723,113 @@ robustness gaps in the verification tooling, not yet fixed.
     `kernl-check' re-run (after retargeting sifcmd.o's own line from
     $(PARITYREF) to $(PARITYREF20) in the Makefile) shows no
     regressions in any of the other 16 already-landed members.
+
+#34 sifrpc.o REBUILT for SDK 2.0: thirteenth Milestone 1.5 member, the
+    seventh carryover, and the biggest single-member landing since
+    filestub.o -- a real architectural shift, not just a rebuild.
+    `_data_table' grows from a 9-word to an 11-word struct (ps2sdk's
+    own `struct rpc_data' already has the exact same 11 fields in the
+    same order, confirming 1.0 predates the client-table addition and
+    ps2sdk's modern layout matches 2.0's, not something ps2sdk invented
+    on its own).  Three real, independently-corroborated changes:
+    (1) Client-side waits move from thread-based to semaphore-based.
+    `ee-nm -u' on both objects shows 1.0 imports GetThreadId/
+    SleepThread/iWakeupThread; 2.0 drops GetThreadId and imports
+    CreateSema/DeleteSema/WaitSema/iSignalSema instead.
+    sceSifBindRpc/CallRpc/GetOtherData now create a one-shot binary
+    semaphore (maxCount=1, initCount=0), wait on it, then delete it,
+    instead of sleeping the calling thread; `_request_end' now
+    `iSignalSema's instead of waking a thread.  The SERVER-dispatch
+    side (sceSifRegisterRpc/SetRpcQueue/GetNextRequest/RpcLoop, still
+    `iWakeupThread'/`SleepThread' via each queue's own `key' field) is
+    UNCHANGED -- confirmed both names are still imported at 2.0, and
+    ps2sdk's own independent reimplementation (which fully modernized
+    everything else) STILL uses raw thread wakeup for this exact path,
+    corroborating it. sceSifCallRpc's blocking path also gets a real
+    behavioural cleanup along the way: `call->rmode' becomes a plain
+    constant 1 instead of 1.0's `call->rmode = cd->rpcd.tid =
+    GetThreadId();', which happened to (mis)use a thread id as a
+    boolean "someone's listening" flag `sceSifExecRequest' tests --
+    not guaranteed nonzero-safe the way a thread id (which COULD be 0
+    for the very first thread) was.
+    (2) A new per-client response-packet table (`ctab'/`ctablen',
+    backed by a new static `_free_buffer2' -- SCE's own name, recovered
+    from the reference object's retained local symbol table, not
+    guessed) lets a CALL response go straight to the slot matching the
+    client's own request-packet index instead of always cycling
+    through the shared ring buffer.  `_sceRpcGetPacket' now stamps a
+    freshly-allocated packet's `recid' with its slot index packed into
+    the upper 16 bits plus a new `PACKET_F_CTAB' tag bit, replacing
+    1.0's plain `recid |= PACKET_F_ALLOC' read-modify-write (confirmed
+    real, not a misreading, by rebuilding 1.0's own unmodified source
+    against ITS OWN reference again this session: still the plain
+    form, 0/9 as before); `_request_call' gains one new line,
+    `sd->rid = request->recid;', matching ps2sdk's own
+    `sd->rid = request->rec_id;' exactly; a new `_sceRpcGetFPacket2'
+    either indexes directly into `ctab' (when `PACKET_F_CTAB' is set
+    and the index is in range) or falls back to the original
+    `_sceRpcGetFPacket'; `sceSifExecRequest' picks between the two
+    based on `sd->rid & PACKET_F_CTAB' -- and now wraps that whole
+    choice in a new critical section, fixing a real unprotected race
+    1.0 has against `_request_bind'/`_request_rdata' calling
+    `_sceRpcGetFPacket' from DMAC5 interrupt context.  1.0's dead
+    unused1/unused2 second-table fallback scan in `_sceRpcGetPacket' is
+    dropped along with this (never had a live second table in 1.0
+    either).  This activates for every genuine client call (the tag
+    bit is set unconditionally); `_request_bind'/`_request_rdata' are
+    unchanged and still call `_sceRpcGetFPacket' directly, so BIND/
+    RDATA responses still share the one ring.
+    (3) `sceSifInitRpc' gains `SIF_SYSREG_RPCINIT' (a new <sif.h>
+    constant, same idea as SUBADDR/MAINADDR): if already set, skip the
+    whole readiness announce+wait; otherwise send a
+    `SIF_CMDC_INIT_CMD'-shaped packet (`opt=1', reusing the same
+    dispatch sceSifInitCmd's own handshake uses, tagged to distinguish
+    "RPC layer is up" from "CMD layer is up") in place of 1.0's
+    SET_SREG-abuse trick, still followed by the same
+    `sceSifGetSreg(0)' spin-wait, then latches the new register.
+    Confirmed bit-for-bit against ps2sdk's own `sceSifInitRpc'
+    (`SIF_SYSREG_RPCINIT'/`cmdp[3]=1'/`SIF_CMD_INIT_CMD', identical).
+    `sceSifExitRpc' (added speculatively in the iopreset.o session,
+    before this file had a real 2.0 shape to check it against) is
+    confirmed byte-for-byte correct as already written.
+    Two brand-new public functions, `sceSifRemoveRpc'/
+    `sceSifRemoveRpcQueue' -- plain unlink-by-value scans, confirmed
+    algorithm-for-algorithm and return-value-for-return-value against
+    ps2sdk's independent implementations of the same two functions.
+    One real pre-existing bug found, not a 2.0 change: `sceSifGetOtherData'
+    is missing `other->pktaddr = other;' in the CURRENTLY-SHIPPED
+    1.0-vintage source -- confirmed present in BOTH the 1.0 and 2.0
+    reference objects (the same instruction, same position, in both);
+    fixed here (fixes both vintages at once, since this file replaces
+    the shipped 1.0-vintage source entirely).
+    Two real, non-cosmetic structural levers found and fixed mid-session
+    (not just register noise): (a) sceSifInitRpc's NEW SYSREG_RPCINIT
+    guard was first written with the di/sync.p verified-disable bracket
+    and the _sceSifInitCheck early-return in the wrong relative order
+    (check first, then di) -- the reference does the di/sync.p loop
+    FIRST, THEN checks the flag, THEN calls sceSifInitCmd() before a
+    SECOND separate di/sync.p bracket around the _data_table setup;
+    reordering to match closed the gap from 100/112 to the reference's
+    exact 112/112 instruction count immediately. (b) confirmed (not
+    assumed) that `_request_call'/`_request_end''s already-known
+    "wrong branch direction"-looking residuals are NOT something this
+    session introduced, by rebuilding the untouched 1.0 source against
+    ITS OWN 1.0 reference again: the identical shape mismatch is
+    already there, unrelated to any 2.0 change -- a useful negative
+    result, since it stopped further (unproductive) chasing.
+    freesce's sifrpc.h renames `sceSifRpcData.tid' to `sema_id' (same
+    offset/size, just its runtime meaning changed) -- checked first
+    that nothing else in the tree reads `.rpcd.tid'.
+    `.data'/`.bss' both EXACT (6188B, confirming the full 11-word
+    struct layout AND the new `_free_buffer2' placement byte-for-byte).
+    3/22 functions land EXACT (`_sceRpcFreePacket'/`_search_svdata'/
+    `sceSifCheckStatRpc', all three completely untouched by any 2.0
+    change).  Every other residual was checked, not assumed: several
+    (`_sceRpcGetFPacket', `_request_end', `_request_call') were
+    confirmed pre-existing (same ratio against 1.0's own unmodified
+    source and reference) rather than newly introduced.  `make libs'
+    builds both archives clean with zero warnings on the parity
+    compiler, freesce's own installed toolchain, and a direct ps2dev
+    gcc 15 build; full `kernl-check' re-run (sifrpc.o's own line
+    retargeted from $(PARITYREF) to $(PARITYREF20)) shows no
+    regressions in any of the other 17 already-landed members.

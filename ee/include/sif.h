@@ -69,6 +69,11 @@ extern "C" {
  * the IOP handshake. */
 #define SIF_SYSREG_SUBADDR  0x80000000
 #define SIF_SYSREG_MAINADDR 0x80000001
+/* 2.0-only: sceSifInitRpc's own readiness latch, same idea as SUBADDR/
+ * MAINADDR above but for the RPC layer -- lets a second sceSifInitRpc()
+ * (after sceSifExitRpc(), without the IOP having reset) skip re-sending
+ * the SIF_CMDC_INIT_CMD announce and re-waiting on softreg[0]. */
+#define SIF_SYSREG_RPCINIT  0x80000002
 
 #define SIF_STAT_CMDINIT    0x20000 /* SIF_SMFLG bit: IOP SIFCMD is up    */
 

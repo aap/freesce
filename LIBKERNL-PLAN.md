@@ -8,7 +8,7 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  13 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  14 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -77,39 +77,59 @@ method, decisions.  Update as members land.
   `sceSifSetDChain()` if the channel's D5_CHCR "start" bit isn't set
   yet) confirmed bit-for-bit against ps2sdk's independent
   reimplementation of the same two checks. See "Milestone 1.5
-  sifcmd.o RESULTS" below). The other 2 real carryovers (klib/sifrpc
-  still need a full rebuild at 2.0's shape) plus the empty `iopinfo.o`
-  placeholder (no work needed) are NOT started.  Detail: "STATUS
-  TABLE — SDK 2.0 / Milestone 1.5" below.
+  sifcmd.o RESULTS" below), and `sifrpc.o` (landed 2026-08-22,
+  thirteenth, the seventh carryover and the biggest single landing
+  since filestub.o: a real architectural shift, not a rebuild. `_data_
+  table` grows from 9 to 11 words (matching ps2sdk's own struct
+  exactly). Client-side waits move from thread-based (GetThreadId/
+  SleepThread/iWakeupThread) to semaphore-based (CreateSema/DeleteSema/
+  WaitSema/iSignalSema), confirmed via the object's own undefined-
+  symbol list, while the server-dispatch side stays thread-based
+  (confirmed unchanged in both the real object and ps2sdk's independent
+  reimplementation). A new per-client response-packet table
+  (`_free_buffer2`, SCE's own recovered name) lets a CALL response go
+  straight to the slot matching the client's own request index instead
+  of always cycling the shared ring, and closes a real unprotected race
+  1.0 has in `sceSifExecRequest`. `sceSifInitRpc` gains a proper IOP-
+  independent fast-reinit guard (`SIF_SYSREG_RPCINIT`), confirmed
+  bit-for-bit against ps2sdk's own implementation of the same
+  mechanism. Two brand-new public functions, `sceSifRemoveRpc`/
+  `sceSifRemoveRpcQueue`. One real pre-existing bug found and fixed
+  along the way (not a 2.0 change): `sceSifGetOtherData` was missing
+  `other->pktaddr = other;` in the currently-shipped 1.0-vintage
+  source, confirmed present in both reference objects. See "Milestone
+  1.5 sifrpc.o RESULTS" below). The last real carryover, `klib.o`, plus
+  the empty `iopinfo.o` placeholder (no work needed) are NOT started.
+  Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
-  build from 1.0-vintage klib/sifrpc (both still the
-  members LANDED under the 1.0 milestone, klib.c now minus its old
+  build from 1.0-vintage klib (the sole remaining
+  member LANDED under the 1.0 milestone, now minus its old
   SyncDCache/iSyncDCache syscall slots, minus the 12 Intc/Dmac/Alarm
   names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
   supersede, *and* minus its old RFU107 slot, now `sceSifStopDma.c`)
-  plus thirteen 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
+  plus fourteen 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
   `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`),
   `cache.o` (new at 2.0, no 1.0 file to replace), `filestub.o`
   (rebuilt in place, absorbing 1.0's `eestub.o` -- now retired --
   along the way), `intr.o`/`thread.o` (both new at 2.0, no 1.0 file to
   replace, each superseding a slice of klib.o's raw syscall table with
   real logic), `iopreset.o` (also new at 2.0, absorbing klib.o's
-  `RFU107` slot as `sceSifStopDma.c` and adding one new function,
-  `sceSifExitRpc`, directly into the still-1.0-vintage `sifrpc.c`),
+  `RFU107` slot as `sceSifStopDma.c`),
   `tlbfunc.o`/`tlbtrap.o` (both new at 2.0, no 1.0 file to replace —
   TLB entry manipulation and the TLB-refill/debug exception vectors),
-  `iopheap.o`/`deci2.o`/`tty.o`/`glue.o`/`sifcmd.o` (all five rebuilt
-  in place, same member name both vintages), and `kprintf.o` (also
+  `iopheap.o`/`deci2.o`/`tty.o`/`glue.o`/`sifcmd.o`/`sifrpc.o` (all six
+  rebuilt in place, same member name both vintages, `sifrpc.o` now also
+  carrying its own `sceSifExitRpc`), and `kprintf.o` (also
   rebuilt in place, same member name both vintages, same 9-function
   symbol set). This is
   safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
   see the mix column in the 2.0 status table for exactly which
   vintage each currently-built member is.
-- **Next real milestone-forward work** is either (a) picking off more
-  of the 2 remaining 2.0 members (klib/sifrpc) if 2.0-specific
-  byte-parity becomes a goal in its own right, or (b) jumping straight
-  to Milestone 2 (2.4
+- **Next real milestone-forward work** is either (a) picking off the
+  last remaining 2.0 member (klib.o, the largest diff of the three real
+  carryovers) if 2.0-specific byte-parity becomes a goal in its own
+  right, or (b) jumping straight to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
 
 ## Version decision: 1.0 FIRST, then diff forward
@@ -211,7 +231,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | tty.o       | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 3/7 byte-exact, see "Milestone 1.5 tty.o RESULTS" below | 2.0 |
 | kprintf.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 0/9 byte-exact but kprintf/scePrintf hit exact instruction counts, see "Milestone 1.5 kprintf.o RESULTS" below | 2.0 |
 | sifcmd.o    | carryover, no public fn added/dropped, real init/exit guard + SIF0 DMA pre-flight added | **LANDED 2026-08-22** — 7/16 byte-exact, see "Milestone 1.5 sifcmd.o RESULTS" below | 2.0 |
-| sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| sifrpc.o    | carryover, grows to 11-word _data_table, thread->semaphore client waits, +2 new public fns | **LANDED 2026-08-22** — 3/22 byte-exact, see "Milestone 1.5 sifrpc.o RESULTS" below | 2.0 |
 | filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | **LANDED 2026-08-21** — 3/12 byte-exact, see "Milestone 1.5 filestub.o RESULTS" below | 2.0 |
 | iopheap.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — see "Milestone 1.5 iopheap.o RESULTS" below | 2.0 |
 | intr.o      | NEW — Enable/DisableIntc/Dmac + i-variants + Set/ReleaseAlarm + i-variants, pulled out of klib.o's syscall table | **LANDED 2026-08-21** — 6/12 byte-exact (all six i-variants), see "Milestone 1.5 intr.o + thread.o RESULTS" below | 2.0 |
@@ -349,16 +369,31 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          confirmed bit-for-bit against ps2sdk's independent
          reimplementation of the same two register checks -- DONE
          2026-08-22, 7/16 byte-exact, see "Milestone 1.5 sifcmd.o
-         RESULTS" below and issues.txt #33.  Current per-member status
-         for all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 /
-         Milestone 1.5" above.  The other 2 members (klib/sifrpc
-         carryovers, full rebuild not started) plus the empty
+         RESULTS" below and issues.txt #33.  Thirteenth member, same
+         session: sifrpc.o -- the seventh carryover and the biggest
+         landing since filestub.o, a real architectural shift: _data_
+         table grows 9->11 words, client-side waits move thread->
+         semaphore-based (server dispatch stays thread-based,
+         confirmed against ps2sdk too), a new per-client response-
+         packet table (_free_buffer2) closes a real unprotected race
+         in sceSifExecRequest, sceSifInitRpc gains a proper IOP-
+         independent fast-reinit guard (SIF_SYSREG_RPCINIT, confirmed
+         bit-for-bit against ps2sdk), and two brand-new public
+         functions (sceSifRemoveRpc/RemoveRpcQueue) land alongside a
+         real pre-existing sceSifGetOtherData bug fix (a missing
+         `other->pktaddr = other;`, confirmed present in both
+         reference objects but absent from the shipped 1.0-vintage
+         source) -- DONE 2026-08-22, 3/22 byte-exact, see "Milestone
+         1.5 sifrpc.o RESULTS" below and issues.txt #34.  Current
+         per-member status for all 17 real 2.0 members: "STATUS TABLE
+         — SDK 2.0 / Milestone 1.5" above.  The last remaining member
+         (klib.o, a carryover, full rebuild not started) plus the empty
          iopinfo.o placeholder (no work needed) stay out of scope for
-         now; 1.0-vintage klib/sifrpc (klib.c now missing 15 more
-         names than its 1.0 landing, see its own table row) mix fine
+         now; 1.0-vintage klib.c (now missing 15 more
+         names than its 1.0 landing, see its own table row) mixes fine
          with 2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
          glue.o/filestub.o/intr.o/thread.o/iopreset.o/tlbfunc.o/
-         tlbtrap.o/kprintf.o/sifcmd.o since the SIF RPC ABI didn't change between 1.0 and
+         tlbtrap.o/kprintf.o/sifcmd.o/sifrpc.o since the SIF RPC ABI didn't change between 1.0 and
          2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
@@ -1934,3 +1969,172 @@ zero warnings on the 990721 parity compiler, freesce's own installed
 from `$(PARITYREF)` to `$(PARITYREF20)`, matching every other rebuilt-
 in-place 2.0 carryover; the full suite re-run afterward shows no
 regressions in any of the other 16 already-landed members.
+
+## Milestone 1.5 sifrpc.o RESULTS (landed 2026-08-22)
+
+Thirteenth member, the seventh carryover, and the biggest single-
+member landing since filestub.o -- a real architectural shift, not a
+mechanical rebuild. Picked as the last of the two smaller remaining
+real members (klib/sifrpc) before klib.o's own much larger diff.
+`.data`/`.bss` both EXACT (6188B), confirming the full struct layout
+and new static array placement byte-for-byte.
+
+### `_data_table` grows from 9 to 11 words
+
+`ctab`/`ctablen` splice in between `rdatatablen` and `rdataidx`
+(pushing `rdataidx` from word[7] to word[9] and `actq` from word[8] to
+word[10]) -- confirmed via `readelf -s` symbol-boundary arithmetic on
+both objects and cross-checked field-for-field against ps2sdk's own
+`struct rpc_data`, which has the *exact* same 11 fields in the same
+order (its own `unused1`/`unused2` naming for 1.0's dead pair, and its
+own `client_table`/`client_table_len` splicing in at the identical
+position) -- confirming 1.0 predates this addition and ps2sdk's modern
+layout already matches 2.0's, not something ps2sdk invented on its own.
+
+### Real changes, not cosmetic residuals
+
+1. **Client-side waits move from thread-based to semaphore-based.**
+   `ee-nm -u` on both objects: 1.0 imports `GetThreadId`/`SleepThread`/
+   `iWakeupThread`; 2.0 drops `GetThreadId` entirely and imports
+   `CreateSema`/`DeleteSema`/`WaitSema`/`iSignalSema` instead.
+   `sceSifBindRpc`/`sceSifCallRpc`/`sceSifGetOtherData` now create a
+   one-shot binary semaphore (`maxCount=1, initCount=0`), wait on it,
+   then delete it, instead of sleeping the calling thread;
+   `_request_end`'s wakeup becomes `iSignalSema(cd->rpcd.sema_id)`
+   instead of `iWakeupThread(cd->rpcd.tid)`. The SERVER-dispatch side
+   (`sceSifRegisterRpc`/`SetRpcQueue`/`GetNextRequest`/`RpcLoop`, still
+   `iWakeupThread`/`SleepThread` via each queue's own `key` field) is
+   UNCHANGED -- both names are still imported at 2.0, and ps2sdk's own
+   independent reimplementation (which fully modernized everything
+   else) still uses raw thread wakeup for this exact path, corroborating
+   it rather than being a ps2sdk shortcut. `sceSifCallRpc`'s blocking
+   path also gets a real behavioural cleanup along the way: `call->
+   rmode` becomes a plain constant `1` instead of 1.0's `call->rmode =
+   cd->rpcd.tid = GetThreadId();`, which happened to (mis)use a raw
+   thread id as the boolean "someone's listening" flag
+   `sceSifExecRequest` tests -- not guaranteed nonzero-safe the way a
+   thread id (which could theoretically be 0 for the very first thread)
+   was. freesce's own `sifrpc.h` renames `sceSifRpcData.tid` to
+   `sema_id` (same offset/size, only the runtime meaning changes) --
+   checked first that nothing else in the tree reads `.rpcd.tid`.
+2. **A new per-client response-packet table** (`ctab`/`ctablen`,
+   backed by a new static `_free_buffer2` -- SCE's own name, recovered
+   from the reference object's retained local symbol table, not
+   guessed) lets a CALL response go straight to the slot matching the
+   client's own request-packet index, instead of always cycling
+   through the shared `_free_buffer` ring. `_sceRpcGetPacket` now
+   stamps a freshly-allocated packet's `recid` with its slot index
+   packed into the upper 16 bits plus a new `PACKET_F_CTAB` tag bit
+   (`(i << 16) | PACKET_F_CTAB | PACKET_F_ALLOC`, a fresh construct),
+   replacing 1.0's plain `recid |= PACKET_F_ALLOC` read-modify-write --
+   confirmed real, not a misreading, by rebuilding 1.0's own unmodified
+   source against its own reference again this session (still the
+   plain read-modify-write form there, unchanged). `_request_call`
+   gains one new line, `sd->rid = request->recid;`, matching ps2sdk's
+   own `sd->rid = request->rec_id;` exactly. A new `_sceRpcGetFPacket2`
+   either indexes directly into `ctab` (when `PACKET_F_CTAB` is set and
+   the index is in range) or falls back to the original
+   `_sceRpcGetFPacket`; `sceSifExecRequest` picks between the two based
+   on `sd->rid & PACKET_F_CTAB` -- and now wraps that whole allocation
+   choice in a NEW critical section, fixing a real, previously-
+   unprotected race: 1.0 leaves `_sceRpcGetFPacket`'s ring-cursor update
+   unguarded here, even though `_request_bind`/`_request_rdata` also
+   call it from DMAC5 interrupt context. 1.0's dead `unused1`/`unused2`
+   second-table fallback scan in `_sceRpcGetPacket` is dropped along
+   with this (it never had a live second table in 1.0 either). This
+   mechanism activates for every genuine client call (the tag bit is
+   set unconditionally by `_sceRpcGetPacket`); `_request_bind`/
+   `_request_rdata` are unchanged and still call `_sceRpcGetFPacket`
+   directly, so BIND/RDATA responses still share the one ring.
+3. **`sceSifInitRpc` gains a proper IOP-independent fast-reinit guard**,
+   a new `SIF_SYSREG_RPCINIT` constant in `<sif.h>` (same idea as
+   `SIF_SYSREG_SUBADDR`/`MAINADDR`): if already set, skip the whole
+   readiness announce+wait; otherwise send a `SIF_CMDC_INIT_CMD`-shaped
+   packet (`opt=1`, reusing the exact command `sceSifInitCmd`'s own
+   handshake already dispatches, tagged to distinguish "RPC layer is
+   up" from "CMD layer is up") in place of 1.0's SET_SREG-abuse trick,
+   still followed by the same `sceSifGetSreg(0)` spin-wait for the
+   IOP's reply, then latches the new register. Confirmed bit-for-bit
+   against ps2sdk's own `sceSifInitRpc`, which does exactly this
+   (`SIF_SYSREG_RPCINIT`/`cmdp[3]=1`/`SIF_CMD_INIT_CMD`, identical
+   down to the packet layout). The announce packet reuses
+   `_packet_buffer`'s SECOND slot (offset `RPC_PACKET_SIZE`, confirmed
+   from the object's own address arithmetic) as scratch, the same
+   pool-reuse trick 1.0's own fast-reinit path already uses on slot 0
+   -- no RPCs are live yet at this point in init. `sceSifExitRpc`
+   (added speculatively in the iopreset.o session, before this file had
+   a real 2.0 shape to check it against) is confirmed byte-for-byte
+   correct as already written -- no change needed.
+4. **Two brand-new public functions**, `sceSifRemoveRpc(sd, qd)` and
+   `sceSifRemoveRpcQueue(qd)` -- absent from 1.0's symbol table
+   entirely. Both are plain unlink-by-value scans over a singly-linked
+   list, returning the traversal cursor -- confirmed algorithm-for-
+   algorithm and return-value-for-return-value against ps2sdk's
+   independent implementations of the same two functions (`if
+   ((server = qd->link) == sd) qd->link = server->link; else while
+   (server) { if (server->link == sd) { server->link = sd->link; break;
+   } server = server->link; } return server;`, same shape for the
+   queue variant over `_data_table.actq`).
+5. **A real, pre-existing bug found while rebuilding this exact
+   function for 2.0, not a 2.0 change**: `sceSifGetOtherData` is
+   missing `other->pktaddr = other;` right after allocating the packet
+   -- confirmed present in BOTH the 1.0 and 2.0 reference objects (the
+   identical instruction, same relative position, in both) -- but the
+   currently-shipped 1.0-vintage `sifrpc.c` never had this line. Fixed
+   here, which fixes both vintages at once since this file replaces
+   the shipped 1.0-vintage source entirely.
+
+### Two real structural levers found and fixed mid-session
+
+1. **`sceSifInitRpc`'s new `SIF_SYSREG_RPCINIT` guard was first written
+   with the di/sync.p verified-disable bracket and the
+   `_sceSifInitCheck` early-return in the wrong relative order.** The
+   first draft checked `_sceSifInitCheck` before entering the disable
+   bracket; the reference does the di/sync.p retry loop FIRST, THEN
+   checks the flag (`if (set) { ei(); return; }`), THEN calls
+   `sceSifInitCmd()`, THEN `ei()`s, THEN opens a SECOND, separate
+   di/sync.p bracket around the `_data_table` setup. Reordering to
+   match closed the gap from 100/112 to the reference's exact 112/112
+   instruction count immediately -- confirming (again) that a new
+   guard's bracket placement matters as much as its condition's
+   polarity, extending the "textual branch order picks gcc's fall-
+   through arm" lever this same session already found for sifcmd.o.
+2. **Confirmed, rather than assumed, that `_request_call`/
+   `_request_end`'s "wrong branch direction"-looking residuals are NOT
+   something this session introduced**, by rebuilding the untouched
+   1.0 source against its OWN 1.0 reference again: the identical shape
+   mismatch (a `bnezl`/`beqzl` inversion, `_request_call` scoring 0.25
+   even there) is already present, unrelated to any 2.0 change. A
+   useful negative result -- it stopped what would have been
+   unproductive further chasing on a pre-existing, already-accepted
+   residual.
+
+### Remaining residuals (accepted class, several explicitly re-verified as pre-existing)
+
+3/22 functions land EXACT: `_sceRpcFreePacket`, `_search_svdata`,
+`sceSifCheckStatRpc` -- all three completely untouched by any 2.0
+change. `sceSifInitRpc` (112/112) and `sceSifExitRpc` (10/10, one
+`nop` short) both hit the reference's exact instruction count.
+Several residuals were explicitly checked against 1.0's own unmodified
+source and reference this session, rather than assumed inherited:
+`_sceRpcGetFPacket` (12/12, pure register swap + minor reschedule --
+untouched by any 2.0 change), `_request_end` (44/40 at 1.0, 46/40 at
+2.0 -- same shape, 2 more reference instructions from the reordered
+`cid` comparison chain), `_request_call` (32/32 at 1.0, 34/34 at
+2.0 -- identical `bnezl`-vs-`beqzl` branch-direction mismatch in both,
+confirmed NOT something this session's one-line `sd->rid` addition
+caused by testing with and without it). `sceSifSetRpcQueue` (34/26)
+and `sceSifRegisterRpc` (34/32) both regress from 1.0's own EXACT/near-
+exact scores despite unchanged source, apparently an emergent
+interaction between the new verified-disable bracket earlier in each
+function and the unrelated linked-list scan loop's register
+allocation later in the same function -- accepted after confirming the
+loop's own C shape is unchanged and previously compiled perfectly.
+
+`make libs` builds both `libkernl.a` and `libkernl_sky.a` clean with
+zero warnings on the 990721 parity compiler, freesce's own installed
+991111 toolchain, and a direct `ee-gcc` (gcc 15, ps2dev) build with
+`-Wall`. `Makefile`'s `kernl-check` line for sifrpc.o was retargeted
+from `$(PARITYREF)` to `$(PARITYREF20)`, matching every other rebuilt-
+in-place 2.0 carryover; the full suite re-run afterward shows no
+regressions in any of the other 17 already-landed members.
