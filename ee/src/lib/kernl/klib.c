@@ -1,71 +1,77 @@
-/* klib.c -- 1.0's kernel API: 130 raw syscall wrappers in one object,
+/* klib.c -- 2.0's kernel API: 122 raw syscall wrappers in one object,
  * `li $v1,N; syscall; jr $ra' (SCE's own `nop' delay slot) with nothing
  * else -- no argument marshalling beyond what the o32 calling convention
  * already does for free, since a0-a3 pass straight through to the
- * syscall untouched.  See _fs_scN in libkernl.h.
+ * syscall untouched.  See _fs_scN in libkernl.h.  Carryover member,
+ * 0/9 byte-identical to 1.0's shape -- rebuilt in place, same policy as
+ * glue.c/deci2.c/tty.c/sifcmd.c/sifrpc.c.  See LIBKERNL-PLAN.md's
+ * Milestone 1.5 klib.o RESULTS; the 1.0-vintage version of this file
+ * (127/130 byte-exact against DTL-S12000) is in git history.
  *
- * This is the ROOT of the lineage: no separate thread.o/intr.o/cache.o/
- * diei.o exist yet (their contents are inline elsewhere, or simply not
- * public API yet -- see tty.o/glue.o's DIntr/EIntr findings), and several
- * SDK-familiar names here are NOT what 1.0 actually calls that syscall
- * slot: slot 60, for instance, exports as "RFU060" ("reserved for
- * future use"), not "InitMainThread" -- read off klib.o's own symbol
- * table, not assumed from a later SDK's naming.
- *
- * This is the shipped implementation for 113 of 1.0's 130 names -- 29
- * formerly separate per-function files (SetHeap, print, Deci2Call,
- * GetThreadId, the sema/AddIntcHandler/GsIMR/sceSif* family, ...) were
- * byte-identical to 1.0 and got absorbed here.  17 more (16 + 1, see
- * below) are the raw syscall slots freesce's own 2.0-vintage members
- * now supersede with
- * real logic under their public (non-underscore) name: SyncDCache/
- * iSyncDCache moved to cache.c (Milestone 1.5); EnableIntc/DisableIntc/
+ * 15 of 2.0's 137 real klib.o names are real syscall slots this file
+ * deliberately does NOT define, to avoid duplicate symbols with the
+ * Milestone 1.5 members that already own them: SyncDCache/iSyncDCache
+ * are gone from klib.o's own raw table entirely (cache.c has real
+ * logic, no raw stand-in slot survives at 2.0); EnableIntc/DisableIntc/
  * EnableDmac/DisableDmac/SetAlarm/ReleaseAlarm and their six i-variants
- * moved to intr.c, which brackets the renamed raw slot (now
- * _EnableIntc etc., see the corresponding _*.c file) in a DIntr/EIntr-
- * shaped critical section; iRotateThreadReadyQueue/iWakeupThread moved
- * to thread.c, which defers to a dedicated helper thread instead of
- * calling the raw slot directly (iWakeupThread still falls back to the
- * renamed _iWakeupThread raw slot on one path).  This file no longer
- * defines any of those 16 names, in either branch below, to avoid a
- * duplicate symbol -- their raw (underscore-prefixed) slots are still
- * shipped, just as their own separate KERNLFUNCS members now (see
- * LIBKERNL-PLAN.md's Milestone 1.5 status table).  One more name,
- * slot 107 (1.0's still-unnamed RFU107), is 2.0's sceSifStopDma -- a
- * plain raw syscall with no DIntr/EIntr wrapper needed, so it has no
- * underscore-prefixed sibling; it moved whole to its own tiny member,
- * sceSifStopDma.c.  2 more names in
- * this file (iFlushCache, FlushCache) have a sibling in ../2.4-forward/
- * with genuinely different, later-SDK behaviour (a renumbered syscall)
- * -- that directory is not built and not in VPATH, so this file's
- * plain 1.0 syscall is what actually ships for those two names today.
- * See issues.txt for the full breakdown and ../2.4-forward/README.md
- * for why those sources are worth keeping around.
+ * are still raw slots in the real object, now under underscore-prefixed
+ * names (_EnableIntc etc.) that intr.c's real DIntr/EIntr-bracketed
+ * public-named wrappers call down into; iRotateThreadReadyQueue/
+ * iWakeupThread are the same deal for thread.c
+ * (_iRotateThreadReadyQueue/_iWakeupThread).  All 14 underscore-
+ * prefixed raw slots ship as their own tiny KERNLFUNCS members (see
+ * LIBKERNL-PLAN.md's Milestone 1.5 status table), not here.  The 15th,
+ * slot 107, is 2.0's sceSifStopDma -- a plain raw syscall with no
+ * DIntr/EIntr wrapper needed, shipped from its own tiny member
+ * (sceSifStopDma.c) instead, a deliberate Milestone 1.5 choice.
  *
- * Signatures: 57 of 130 come straight from eekernel.h, ~13 more from
- * the existing per-function files above.  The rest -- almost entirely
- * RFUnnn placeholder slots nothing calls -- use a generic 4-int
- * fallback; the wrapper's compiled bytes do not depend on the
- * signature (unused parameters already sit in a0-a3 by calling
- * convention, so a shorter or longer declared arg list changes nothing
- * about what gets emitted), only the number matters, which is why this
- * uniform guess costs nothing in byte-parity and can be tightened later
- * once/if a real caller shows up.  See issues.txt for the search that
- * established this.
+ * 6 more names (AddIntcHandler2, AddDmacHandler2, EndOfHeap,
+ * SetVSyncFlag, iGsPutIMR, isceSifDmaStat) used to live in their own
+ * per-function files -- pre-RE convenience splits from freesce's
+ * initial import, not Milestone 1.5 decisions -- and are absorbed back
+ * into this file for the 2.0 rebuild (files deleted, in git history),
+ * the same policy 1.0's own landing used for its 29 absorbed files.
  *
- * Reconstructed from SCE's 1.0 klib.o (DTL-S12000).
+ * 2 more names (iFlushCache, FlushCache) have a sibling in
+ * ../2.4-forward/ with genuinely different, later-SDK behaviour (a
+ * renumbered syscall) -- that directory is not built and not in
+ * VPATH, so this file's plain syscall is what actually ships for
+ * those two names today.  See issues.txt for the full breakdown and
+ * ../2.4-forward/README.md for why those sources are worth keeping
+ * around.
+ *
+ * Renamed at 2.0, same slot: Load->LoadExecPS2 (6), Exec->ExecPS2 (7),
+ * ForceRead->SetOsdConfigParam2 (110), ForceWrite->GetOsdConfigParam2
+ * (111), SetHeap->ExecOSD (123).  Demoted back to an anonymous RFU
+ * slot: ChangeThreadStack (63) -> RFU063.  Newly named, previously
+ * RFU074-079/092-095/114: SetOsdConfigParam/GetOsdConfigParam/
+ * GetGsHParam/GetGsVParam/SetGsHParam/SetGsVParam, EnableIntcHandler/
+ * DisableIntcHandler/EnableDmacHandler/DisableDmacHandler (+4 brand
+ * new i-variants, no 1.0 RFU stand-in existed for those), SetPgifHandler.
+ * New i-variant with no 1.0 counterpart at all: iGsGetIMR.  Real bug
+ * fixed, not a cosmetic residual: 1.0's RemoveSbusIntcHandler shared
+ * AddSbusIntcHandler's syscall slot (10) -- confirmed from 1.0's own
+ * klib.o, not assumed -- 2.0 gives it its own slot, 11.
+ *
+ * Signatures for the newly-named 2.0 entries come from eekernel.h,
+ * cross-checked against ps2sdk's independently-written kernel.h (the
+ * wrapper's compiled bytes do not depend on the signature, so this
+ * only matters for callers, not byte-parity).  The untouched RFUnnn
+ * placeholder slots keep the existing generic 4-int fallback.
+ *
+ * Reconstructed from SCE's 2.0 klib.o (DTL-S12010).
  */
 #include "libkernl.h"
 
-/* Present in the reference's .data (37B, unreferenced by any code in
- * the object) and nowhere else in the whole 1.0 library -- kept as
- * found, not understood beyond what it visibly says.  It is one array
- * with an embedded NUL, not one string: readelf shows a single
- * "versionID" symbol, and the bytes are two C strings back to back
- * ("versionID:0.30:k0.6.0" then "PsIIlibkernl100") with no final NUL
- * -- the array is sized to exactly 37 so the second string's own
- * implicit terminator has nowhere to go. */
-static char versionID[37] = "versionID:0.30:k0.6.0\0PsIIlibkernl100";
+/* eeloadfile.o's _lf_version() reads bytes 12..15 of this to
+ * version-check against the IOP loadfile.irx server -- see
+ * "Milestone 1.5 eeloadfile.o RESULTS" in LIBKERNL-PLAN.md.  This is
+ * klib.o's ENTIRE .data section at 2.0 (16 bytes): 1.0's own two-
+ * string versionID blob (37 bytes, "versionID:0.30:k0.6.0\0
+ * PsIIlibkernl100") is gone.  Used to live in its own link shim,
+ * klibinfo20.c, while this file stayed 1.0-vintage; moved in now that
+ * the full rebuild has happened, per that shim's own comment. */
+char __ps2_klibinfo__[16] = "PsIIlibkernl2000";
 
 #ifdef FREESCE_SKY_STUBS
 
@@ -119,17 +125,18 @@ RFU005(int a0, int a1, int a2, int a3)
 	return 0;
 }
 
-int
-Load(const char *path, int argc, char *argv[])
+__attribute__((noreturn)) void
+LoadExecPS2(const char *path, int argc, char *argv[])
 {
 	(void)path; (void)argc; (void)argv;
-	return 0;
+	for(;;)
+		;
 }
 
 int
-Exec(int gp, void *entry, int argc, char *argv[])
+ExecPS2(void *entry, void *gp, int num_args, char *args[])
 {
-	(void)gp; (void)entry; (void)argc; (void)argv;
+	(void)entry; (void)gp; (void)num_args; (void)args;
 	return 0;
 }
 
@@ -197,6 +204,14 @@ AddIntcHandler(int intc, int (*handler)(int), int next)
 }
 
 int
+AddIntcHandler2(int intc, int (*handler)(int, void *, void *), int next,
+		void *arg)
+{
+	(void)intc; (void)handler; (void)next; (void)arg;
+	return 0;
+}
+
+int
 RemoveIntcHandler(int intc, int hid)
 {
 	(void)intc; (void)hid;
@@ -207,6 +222,14 @@ int
 AddDmacHandler(int dmac, int (*handler)(int), int next)
 {
 	(void)dmac; (void)handler; (void)next;
+	return 0;
+}
+
+int
+AddDmacHandler2(int dmac, int (*handler)(int, void *, void *), int next,
+		void *arg)
+{
+	(void)dmac; (void)handler; (void)next; (void)arg;
 	return 0;
 }
 
@@ -408,17 +431,19 @@ RFU061(int a0, int a1, int a2, int a3)
 	return 0;
 }
 
-int
-RFU062(int a0, int a1, int a2, int a3)
+/* crt0_sky sets up a fixed heap; report the same limit InitHeap saw --
+ * same idiom as EndOfHeap.c had before this file absorbed it. */
+void *
+EndOfHeap(void)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	extern int _end;
+	return (void *)((char *)&_end + 0x100000);
 }
 
 int
-ChangeThreadStack(int tid, void *stack, int stack_size)
+RFU063(int a0, int a1, int a2, int a3)
 {
-	(void)tid; (void)stack; (void)stack_size;
+	(void)a0; (void)a1; (void)a2; (void)a3;
 	return 0;
 }
 
@@ -492,46 +517,40 @@ RFU073(int a0, int a1, int a2, int a3)
 	return 0;
 }
 
-int
-RFU074(int a0, int a1, int a2, int a3)
+void
+SetOsdConfigParam(void *addr)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	(void)addr;
+}
+
+void
+GetOsdConfigParam(void *addr)
+{
+	(void)addr;
+}
+
+void
+GetGsHParam(void *addr1, void *addr2, void *addr3)
+{
+	(void)addr1; (void)addr2; (void)addr3;
 }
 
 int
-RFU075(int a0, int a1, int a2, int a3)
+GetGsVParam(void)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
 	return 0;
 }
 
-int
-RFU076(int a0, int a1, int a2, int a3)
+void
+SetGsHParam(void *addr1, void *addr2, void *addr3, void *addr4)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	(void)addr1; (void)addr2; (void)addr3; (void)addr4;
 }
 
-int
-RFU077(int a0, int a1, int a2, int a3)
+void
+SetGsVParam(int arg1)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
-}
-
-int
-RFU078(int a0, int a1, int a2, int a3)
-{
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
-}
-
-int
-RFU079(int a0, int a1, int a2, int a3)
-{
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	(void)arg1;
 }
 
 int
@@ -618,32 +637,52 @@ RFU091(int a0, int a1, int a2, int a3)
 	return 0;
 }
 
-int
-RFU092(int a0, int a1, int a2, int a3)
+void
+EnableIntcHandler(uint32_t cause)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	(void)cause;
 }
 
-int
-RFU093(int a0, int a1, int a2, int a3)
+void
+iEnableIntcHandler(uint32_t cause)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	(void)cause;
 }
 
-int
-RFU094(int a0, int a1, int a2, int a3)
+void
+DisableIntcHandler(uint32_t cause)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	(void)cause;
 }
 
-int
-RFU095(int a0, int a1, int a2, int a3)
+void
+iDisableIntcHandler(uint32_t cause)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
-	return 0;
+	(void)cause;
+}
+
+void
+EnableDmacHandler(uint32_t channel)
+{
+	(void)channel;
+}
+
+void
+iEnableDmacHandler(uint32_t channel)
+{
+	(void)channel;
+}
+
+void
+DisableDmacHandler(uint32_t channel)
+{
+	(void)channel;
+}
+
+void
+iDisableDmacHandler(uint32_t channel)
+{
+	(void)channel;
 }
 
 void *
@@ -719,21 +758,26 @@ SetCPUTimer(int comp)
 	return 0;
 }
 
-uint32_t
-ForceRead(void *addr)
+void
+SetOsdConfigParam2(void *config, int size, int offset)
 {
-	(void)addr;
-	return 0;
+	(void)config; (void)size; (void)offset;
 }
 
 void
-ForceWrite(void *addr, uint32_t data)
+GetOsdConfigParam2(void *config, int size, int offset)
 {
-	(void)addr; (void)data;
+	(void)config; (void)size; (void)offset;
 }
 
 uint64_t
 GsGetIMR(void)
+{
+	return 0;
+}
+
+uint64_t
+iGsGetIMR(void)
 {
 	return 0;
 }
@@ -745,17 +789,30 @@ GsPutIMR(uint64_t imr)
 	return 0;
 }
 
-int
-RFU114(int a0, int a1, int a2, int a3)
+uint64_t
+iGsPutIMR(uint64_t imr)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
+	(void)imr;
 	return 0;
 }
 
-int
-RFU115(int a0, int a1, int a2, int a3)
+void
+SetPgifHandler(void *handler)
 {
-	(void)a0; (void)a1; (void)a2; (void)a3;
+	(void)handler;
+}
+
+/* Nothing raises vblank in the simulator, so report it immediately
+ * rather than leave a VSync2-style poll loop waiting on a flag that
+ * never sets -- same idiom as SetVSyncFlag.c had before this file
+ * absorbed it. */
+int
+SetVSyncFlag(int *flag0, int *flag1)
+{
+	if(flag0)
+		*flag0 = 1;
+	if(flag1)
+		*flag1 = 1;
 	return 0;
 }
 
@@ -774,6 +831,13 @@ print(const char *s)
 
 int
 sceSifDmaStat(int id)
+{
+	(void)id;
+	return -1;
+}
+
+int
+isceSifDmaStat(unsigned int id)
 {
 	(void)id;
 	return -1;
@@ -817,11 +881,12 @@ sceSifGetReg(unsigned int reg)
 	return 0;
 }
 
-int
-SetHeap(int flag, void *unused)
+__attribute__((noreturn)) void
+ExecOSD(int num_args, char *args[])
 {
-	(void)flag; (void)unused;
-	return 0;
+	(void)num_args; (void)args;
+	for(;;)
+		;
 }
 
 int
@@ -895,16 +960,16 @@ RFU005(int a0, int a1, int a2, int a3)
 	return _fs_sc4(5, (int)a0, (int)a1, (int)a2, (int)a3);
 }
 
-int
-Load(const char *path, int argc, char *argv[])
+__attribute__((noreturn)) void
+LoadExecPS2(const char *path, int argc, char *argv[])
 {
-	return _fs_sc3(6, (int)path, (int)argc, (int)argv);
+	_fs_sc3(6, (int)path, (int)argc, (int)argv);
 }
 
 int
-Exec(int gp, void *entry, int argc, char *argv[])
+ExecPS2(void *entry, void *gp, int num_args, char *args[])
 {
-	return _fs_sc4(7, (int)gp, (int)entry, (int)argc, (int)argv);
+	return _fs_sc4(7, (int)entry, (int)gp, (int)num_args, (int)args);
 }
 
 int
@@ -928,7 +993,7 @@ AddSbusIntcHandler(int cause, int (*handler)(int), int next)
 int
 RemoveSbusIntcHandler(int cause, int hid)
 {
-	return _fs_sc2(10, (int)cause, (int)hid);
+	return _fs_sc2(11, (int)cause, (int)hid);
 }
 
 int
@@ -962,6 +1027,13 @@ AddIntcHandler(int intc, int (*handler)(int), int next)
 }
 
 int
+AddIntcHandler2(int intc, int (*handler)(int, void *, void *), int next,
+		void *arg)
+{
+	return _fs_sc4(16, (int)intc, (int)handler, (int)next, (int)arg);
+}
+
+int
 RemoveIntcHandler(int intc, int hid)
 {
 	return _fs_sc2(17, (int)intc, (int)hid);
@@ -971,6 +1043,13 @@ int
 AddDmacHandler(int dmac, int (*handler)(int), int next)
 {
 	return _fs_sc3(18, (int)dmac, (int)handler, (int)next);
+}
+
+int
+AddDmacHandler2(int dmac, int (*handler)(int, void *, void *), int next,
+		void *arg)
+{
+	return _fs_sc4(18, (int)dmac, (int)handler, (int)next, (int)arg);
 }
 
 int
@@ -1150,16 +1229,16 @@ RFU061(int a0, int a1, int a2, int a3)
 	return _fs_sc4(61, (int)a0, (int)a1, (int)a2, (int)a3);
 }
 
-int
-RFU062(int a0, int a1, int a2, int a3)
+void *
+EndOfHeap(void)
 {
-	return _fs_sc4(62, (int)a0, (int)a1, (int)a2, (int)a3);
+	return (void *)_fs_sc0(62);
 }
 
 int
-ChangeThreadStack(int tid, void *stack, int stack_size)
+RFU063(int a0, int a1, int a2, int a3)
 {
-	return _fs_sc3(63, (int)tid, (int)stack, (int)stack_size);
+	return _fs_sc4(63, (int)a0, (int)a1, (int)a2, (int)a3);
 }
 
 int
@@ -1222,40 +1301,40 @@ RFU073(int a0, int a1, int a2, int a3)
 	return _fs_sc4(73, (int)a0, (int)a1, (int)a2, (int)a3);
 }
 
-int
-RFU074(int a0, int a1, int a2, int a3)
+void
+SetOsdConfigParam(void *addr)
 {
-	return _fs_sc4(74, (int)a0, (int)a1, (int)a2, (int)a3);
+	_fs_sc1(74, (int)addr);
+}
+
+void
+GetOsdConfigParam(void *addr)
+{
+	_fs_sc1(75, (int)addr);
+}
+
+void
+GetGsHParam(void *addr1, void *addr2, void *addr3)
+{
+	_fs_sc3(76, (int)addr1, (int)addr2, (int)addr3);
 }
 
 int
-RFU075(int a0, int a1, int a2, int a3)
+GetGsVParam(void)
 {
-	return _fs_sc4(75, (int)a0, (int)a1, (int)a2, (int)a3);
+	return _fs_sc0(77);
 }
 
-int
-RFU076(int a0, int a1, int a2, int a3)
+void
+SetGsHParam(void *addr1, void *addr2, void *addr3, void *addr4)
 {
-	return _fs_sc4(76, (int)a0, (int)a1, (int)a2, (int)a3);
+	_fs_sc4(78, (int)addr1, (int)addr2, (int)addr3, (int)addr4);
 }
 
-int
-RFU077(int a0, int a1, int a2, int a3)
+void
+SetGsVParam(int arg1)
 {
-	return _fs_sc4(77, (int)a0, (int)a1, (int)a2, (int)a3);
-}
-
-int
-RFU078(int a0, int a1, int a2, int a3)
-{
-	return _fs_sc4(78, (int)a0, (int)a1, (int)a2, (int)a3);
-}
-
-int
-RFU079(int a0, int a1, int a2, int a3)
-{
-	return _fs_sc4(79, (int)a0, (int)a1, (int)a2, (int)a3);
+	_fs_sc1(79, (int)arg1);
 }
 
 int
@@ -1330,28 +1409,52 @@ RFU091(int a0, int a1, int a2, int a3)
 	return _fs_sc4(91, (int)a0, (int)a1, (int)a2, (int)a3);
 }
 
-int
-RFU092(int a0, int a1, int a2, int a3)
+void
+EnableIntcHandler(uint32_t cause)
 {
-	return _fs_sc4(92, (int)a0, (int)a1, (int)a2, (int)a3);
+	_fs_sc1(92, (int)cause);
 }
 
-int
-RFU093(int a0, int a1, int a2, int a3)
+void
+iEnableIntcHandler(uint32_t cause)
 {
-	return _fs_sc4(93, (int)a0, (int)a1, (int)a2, (int)a3);
+	_fs_sc1(-92, (int)cause);
 }
 
-int
-RFU094(int a0, int a1, int a2, int a3)
+void
+DisableIntcHandler(uint32_t cause)
 {
-	return _fs_sc4(94, (int)a0, (int)a1, (int)a2, (int)a3);
+	_fs_sc1(93, (int)cause);
 }
 
-int
-RFU095(int a0, int a1, int a2, int a3)
+void
+iDisableIntcHandler(uint32_t cause)
 {
-	return _fs_sc4(95, (int)a0, (int)a1, (int)a2, (int)a3);
+	_fs_sc1(-93, (int)cause);
+}
+
+void
+EnableDmacHandler(uint32_t channel)
+{
+	_fs_sc1(94, (int)channel);
+}
+
+void
+iEnableDmacHandler(uint32_t channel)
+{
+	_fs_sc1(-94, (int)channel);
+}
+
+void
+DisableDmacHandler(uint32_t channel)
+{
+	_fs_sc1(95, (int)channel);
+}
+
+void
+iDisableDmacHandler(uint32_t channel)
+{
+	_fs_sc1(-95, (int)channel);
 }
 
 void *
@@ -1420,16 +1523,16 @@ SetCPUTimer(int comp)
 	return _fs_sc1(109, (int)comp);
 }
 
-uint32_t
-ForceRead(void *addr)
+void
+SetOsdConfigParam2(void *config, int size, int offset)
 {
-	return _fs_sc1(110, (int)addr);
+	_fs_sc3(110, (int)config, (int)size, (int)offset);
 }
 
 void
-ForceWrite(void *addr, uint32_t data)
+GetOsdConfigParam2(void *config, int size, int offset)
 {
-	_fs_sc2(111, (int)addr, (int)data);
+	_fs_sc3(111, (int)config, (int)size, (int)offset);
 }
 
 uint64_t
@@ -1439,21 +1542,33 @@ GsGetIMR(void)
 }
 
 uint64_t
+iGsGetIMR(void)
+{
+	return _fs_sc0_64(-112);
+}
+
+uint64_t
 GsPutIMR(uint64_t imr)
 {
 	return _fs_sc1_64(113, imr);
 }
 
-int
-RFU114(int a0, int a1, int a2, int a3)
+uint64_t
+iGsPutIMR(uint64_t imr)
 {
-	return _fs_sc4(114, (int)a0, (int)a1, (int)a2, (int)a3);
+	return _fs_sc1_64(-113, imr);
+}
+
+void
+SetPgifHandler(void *handler)
+{
+	_fs_sc1(114, (int)handler);
 }
 
 int
-RFU115(int a0, int a1, int a2, int a3)
+SetVSyncFlag(int *flag0, int *flag1)
 {
-	return _fs_sc4(115, (int)a0, (int)a1, (int)a2, (int)a3);
+	return _fs_sc2(115, (int)flag0, (int)flag1);
 }
 
 int
@@ -1472,6 +1587,12 @@ int
 sceSifDmaStat(int id)
 {
 	return _fs_sc1(118, (int)id);
+}
+
+int
+isceSifDmaStat(unsigned int id)
+{
+	return _fs_sc1(-118, (int)id);
 }
 
 int
@@ -1510,10 +1631,10 @@ sceSifGetReg(unsigned int reg)
 	return _fs_sc1(122, (int)reg);
 }
 
-int
-SetHeap(int flag, void *unused)
+__attribute__((noreturn)) void
+ExecOSD(int num_args, char *args[])
 {
-	return _fs_sc2(123, (int)flag, (int)unused);
+	_fs_sc2(123, (int)num_args, (int)args);
 }
 
 int

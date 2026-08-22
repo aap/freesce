@@ -340,34 +340,44 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              _SetAlarm _ReleaseAlarm \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
              _iSetAlarm _iReleaseAlarm _iRotateThreadReadyQueue \
-             AddIntcHandler2 AddDmacHandler2 \
-             iGsPutIMR SetVSyncFlag \
-             EndOfHeap _iWakeupThread \
+             _iWakeupThread \
              intr thread sceSifStopDma \
-             deci2 tty padstub eeloadfile klibinfo20 cache iopheap \
+             deci2 tty padstub eeloadfile cache iopheap \
              filestub glue iopreset tlbfunc tlbtrap \
              klib sifcmd sifrpc kprintf
 
-# 42 of klib.o's 130 names used to be separate per-function files here.
-# 29 were byte-identical 1.0 syscalls, absorbed into klib.c (deleted:
-# AddDmacHandler AddIntcHandler CreateSema Deci2Call DeleteSema Exit
-# ExitThread GetThreadId GsGetIMR GsPutIMR PollSema RemoveDmacHandler
-# RemoveIntcHandler SetGsCrt SetHeap SignalSema SleepThread WaitSema
-# WakeupThread iPollSema iSignalSema isceSifSetDChain isceSifSetDma
-# print sceSifDmaStat sceSifGetReg sceSifSetDChain sceSifSetDma
-# sceSifSetReg -- git history has them if needed).  SyncDCache/
-# iSyncDCache are 2 more: klib.c no longer defines them either (see
-# klib.c's own header comment) -- cache.c ships real 2.0-vintage
-# implementations instead (Milestone 1.5).  EnableIntc/DisableIntc/
-# EnableDmac/DisableDmac/SetAlarm/ReleaseAlarm and their six i-variants
-# (12 more) moved the same way to intr.c, and iRotateThreadReadyQueue/
-# iWakeupThread (2 more) to thread.c -- both brand-new Milestone 1.5
-# members, whose raw underscore-prefixed syscall slots are now their
-# own tiny KERNLFUNCS members too (_EnableIntc.c etc.) rather than
-# living inside klib.c.  One more, slot 107 (1.0's still-unnamed
-# RFU107), is 2.0's sceSifStopDma -- a plain raw syscall with no
-# DIntr/EIntr wrapper needed, so it moved whole to its own tiny member
-# (sceSifStopDma.c) rather than an underscore-prefixed pair.  Only
+# 48 of klib.o's 137 (2.0) names used to be separate per-function files
+# here.  29 were byte-identical 1.0 syscalls, absorbed into klib.c when
+# the 1.0 milestone landed (deleted: AddDmacHandler AddIntcHandler
+# CreateSema Deci2Call DeleteSema Exit ExitThread GetThreadId GsGetIMR
+# GsPutIMR PollSema RemoveDmacHandler RemoveIntcHandler SetGsCrt SetHeap
+# SignalSema SleepThread WaitSema WakeupThread iPollSema iSignalSema
+# isceSifSetDChain isceSifSetDma print sceSifDmaStat sceSifGetReg
+# sceSifSetDChain sceSifSetDma sceSifSetReg -- git history has them if
+# needed).  6 more (AddIntcHandler2 AddDmacHandler2 EndOfHeap
+# SetVSyncFlag iGsPutIMR isceSifDmaStat), pre-RE convenience splits
+# from freesce's initial import rather than Milestone 1.5 decisions,
+# were absorbed the same way when klib.c was rebuilt for 2.0 (also
+# deleted, also in git history).  klibinfo20.c (the __ps2_klibinfo__
+# link shim eeloadfile.o needs) moved in at the same time and was
+# deleted too, now that klib.c is 2.0-vintage and owns that symbol for
+# real.  SyncDCache/iSyncDCache are 2 more: klib.c no longer defines
+# them at all (see klib.c's own header comment) -- cache.c ships real
+# 2.0-vintage implementations instead (Milestone 1.5), and the real 2.0
+# klib.o's own raw table drops these two slots entirely.  EnableIntc/
+# DisableIntc/EnableDmac/DisableDmac/SetAlarm/ReleaseAlarm and their six
+# i-variants (12 more) moved the same way to intr.c, and
+# iRotateThreadReadyQueue/iWakeupThread (2 more) to thread.c -- both
+# brand-new Milestone 1.5 members, whose raw underscore-prefixed syscall
+# slots are now their own tiny KERNLFUNCS members too (_EnableIntc.c
+# etc.) rather than living inside klib.c, even though the real 2.0
+# klib.o still carries them (as _EnableIntc etc., confirmed via ee-nm) --
+# a deliberate Milestone 1.5 split, unlike the 6 convenience ones above,
+# so klib.c does not re-absorb these 14.  One more, slot 107 (1.0's
+# still-unnamed RFU107), is 2.0's sceSifStopDma -- a plain raw syscall
+# with no DIntr/EIntr wrapper needed, so it moved whole to its own tiny
+# member (sceSifStopDma.c) rather than an underscore-prefixed pair, also
+# a deliberate Milestone 1.5 split klib.c does not re-absorb.  Only
 # iFlushCache/FlushCache (2 names) still have genuinely different,
 # later-SDK behaviour (a differently-numbered syscall) and stay parked
 # in ee/src/lib/kernl/2.4-forward/ -- not built, not in VPATH, kept as
@@ -521,7 +531,9 @@ test: libs check-irx
 # reference objects.  Point PARITYREF at the extracted 1.0 archive.
 # PARITYREF20 is the same idea for the 2.0-vintage members landed so
 # far (eeloadfile.o, cache.o, iopheap.o, deci2.o, tty.o, glue.o,
-# filestub.o -- Milestone 1.5): extracted from DTL-S12010.
+# filestub.o, intr.o, thread.o, iopreset.o, tlbfunc.o, tlbtrap.o,
+# kprintf.o, sifcmd.o, sifrpc.o, klib.o -- Milestone 1.5): extracted
+# from DTL-S12010.
 PARITYCC ?= /u/aap/lib/ps2/EB-S8220/sce/ee/gcc/bin/ee-gcc
 PARITYREF ?= /u/aap/fun/toolps2/libdev-ref/kernl10
 PARITYREF20 ?= /u/aap/fun/toolps2/libdev-ref/kernl20
@@ -548,7 +560,7 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF20)/iopreset.o ee/src/lib/kernl/iopreset.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/tlbfunc.o ee/src/lib/kernl/tlbfunc.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/tlbtrap.o ee/src/lib/kernl/tlbtrap.s -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/klib.o ee/src/lib/kernl/klib.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include
 	KERNL_CC=$(PARITYCC20B) python3 scripts/memberdiff.py $(PARITYREF20)/kprintf.o ee/src/lib/kernl/kprintf.c -I ee/include

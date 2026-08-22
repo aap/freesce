@@ -7,8 +7,9 @@ method, decisions.  Update as members land.
 
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
-- **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  14 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+- **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, DONE.**  All 17
+  real members reconstructed at 2.0 vintage (plus the empty `iopinfo.o`
+  placeholder, which needs no work): `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -98,19 +99,41 @@ method, decisions.  Update as members land.
   along the way (not a 2.0 change): `sceSifGetOtherData` was missing
   `other->pktaddr = other;` in the currently-shipped 1.0-vintage
   source, confirmed present in both reference objects. See "Milestone
-  1.5 sifrpc.o RESULTS" below). The last real carryover, `klib.o`, plus
-  the empty `iopinfo.o` placeholder (no work needed) are NOT started.
+  1.5 sifrpc.o RESULTS" below), and `klib.o` (landed 2026-08-22,
+  fourteenth and LAST real member: 121/122 functions byte-exact
+  against DTL-S12010, `.data` (16B, `__ps2_klibinfo__`) EXACT, by far
+  the cleanest full-member landing in the milestone. 5 same-slot
+  renames (Load->LoadExecPS2, Exec->ExecPS2, ForceRead->
+  SetOsdConfigParam2, ForceWrite->GetOsdConfigParam2, SetHeap->
+  ExecOSD), one demotion back to anonymous (ChangeThreadStack(63)->
+  RFU063), 21 newly-named entries at former RFU placeholder slots
+  (the OsdConfigParam/GsHParam/GsVParam family at 74-79,
+  Enable/DisableIntcHandler/DmacHandler + i-variants at 92-95,
+  SetPgifHandler at 114, iGsGetIMR), all cross-checked against
+  ps2sdk's kernel.h for signature. One real bug found and fixed:
+  `RemoveSbusIntcHandler` shared `AddSbusIntcHandler`'s syscall slot
+  (10) in 1.0's still-shipped source -- confirmed from 1.0's own
+  klib.o, a genuine SCE pre-release defect; 2.0 gives it slot 11. Six
+  names that used to live in their own per-function files from
+  freesce's initial import (pre-RE convenience splits, not Milestone
+  1.5 decisions) are absorbed back in: `AddIntcHandler2`,
+  `AddDmacHandler2`, `EndOfHeap`, `SetVSyncFlag`, `iGsPutIMR`,
+  `isceSifDmaStat` (files deleted, in git history), plus
+  `klibinfo20.c`'s `__ps2_klibinfo__` shim, now owned directly. See
+  "Milestone 1.5 klib.o RESULTS" below and issues.txt #35).
+  **This completes Milestone 1.5**: all 17 real 2.0 members plus the
+  empty `iopinfo.o` placeholder are now landed.
   Detail: "STATUS TABLE — SDK 2.0 / Milestone 1.5" below.
-- **What freesce actually ships today is a deliberate vintage mix**,
-  not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
-  build from 1.0-vintage klib (the sole remaining
-  member LANDED under the 1.0 milestone, now minus its old
+- **What freesce ships today is Milestone 1.5 complete**: every
+  member `libkernl.a`/`libkernl_sky.a` build from that has a 2.0
+  counterpart is now that 2.0-vintage source, not a 1.0/2.0 mix
+  anymore. `klib.o` (rebuilt in place 2026-08-22, now minus its old
   SyncDCache/iSyncDCache syscall slots, minus the 12 Intc/Dmac/Alarm
   names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
   supersede, *and* minus its old RFU107 slot, now `sceSifStopDma.c`)
-  plus fourteen 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
-  `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`),
-  `cache.o` (new at 2.0, no 1.0 file to replace), `filestub.o`
+  joins `eeloadfile.o` (replacing 1.0's `eeloadelf.o`; its
+  link-completeness shim `klibinfo20.c` is gone too, absorbed into
+  klib.c), `cache.o` (new at 2.0, no 1.0 file to replace), `filestub.o`
   (rebuilt in place, absorbing 1.0's `eestub.o` -- now retired --
   along the way), `intr.o`/`thread.o` (both new at 2.0, no 1.0 file to
   replace, each superseding a slice of klib.o's raw syscall table with
@@ -122,15 +145,11 @@ method, decisions.  Update as members land.
   rebuilt in place, same member name both vintages, `sifrpc.o` now also
   carrying its own `sceSifExitRpc`), and `kprintf.o` (also
   rebuilt in place, same member name both vintages, same 9-function
-  symbol set). This is
-  safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
-  see the mix column in the 2.0 status table for exactly which
-  vintage each currently-built member is.
-- **Next real milestone-forward work** is either (a) picking off the
-  last remaining 2.0 member (klib.o, the largest diff of the three real
-  carryovers) if 2.0-specific byte-parity becomes a goal in its own
-  right, or (b) jumping straight to Milestone 2 (2.4
-  diff-forward).  Neither is complete; see "Work order" below.
+  symbol set). Only `padstub.o` has no 2.0 counterpart at all (2.0
+  drops the pad-backend stub with no replacement identified yet) and
+  so stays 1.0-vintage; see the mix column in the 2.0 status table.
+- **Next real milestone-forward work** is Milestone 2 (2.4
+  diff-forward) -- see "Work order" below.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -225,7 +244,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 |-------------|------------------------------------|----------------|------------|
 | eeloadfile.o | renamed+grown from eeloadelf.o (1->7 fns) | **LANDED 2026-08-21** — see "Milestone 1.5 eeloadfile.o RESULTS" below | 2.0 |
 | cache.o     | NEW — InvalidDCache/SyncDCache + i-variants | **LANDED 2026-08-21** — see "Milestone 1.5 cache.o RESULTS" below | 2.0 |
-| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (real diff is much bigger than the intr.o/thread.o/iopreset.o splits alone: 2.0 also adds AddDmacHandler2/AddIntcHandler2/Enable-DisableDmacHandler/EnableIntcHandler/EndOfHeap/ExecOSD/ExecPS2/GetGsHParam/GetGsVParam/GetOsdConfigParam(2)/LoadExecPS2/SetGsHParam/SetGsVParam/SetOsdConfigParam(2)/SetPgifHandler/SetVSyncFlag/iGsGetIMR/iGsPutIMR/isceSifDmaStat and drops ChangeThreadStack/Exec/ForceRead/ForceWrite/Load/SetHeap -- full diff confirmed via `ee-nm` against both real objects, not yet fully scoped as its own task) | not started (full member) — but 15 of its raw syscall names (the 12 Intc/Dmac/Alarm names, iRotateThreadReadyQueue/iWakeupThread, and RFU107/sceSifStopDma) are already superseded piecemeal by intr.o/thread.o/iopreset.o, see those RESULTS sections | 1.0 minus SyncDCache/iSyncDCache (cache.o) minus the 14 intr.o/thread.o names minus RFU107/sceSifStopDma (iopreset.o's sceSifStopDma.c) (113 of 130 names now shipped from klib.c) |
+| klib.o      | carryover, 0/9 byte-identical to 1.0's shape (real diff is much bigger than the intr.o/thread.o/iopreset.o splits alone: 2.0 also adds AddDmacHandler2/AddIntcHandler2/Enable-DisableDmacHandler/EnableIntcHandler/EndOfHeap/ExecOSD/ExecPS2/GetGsHParam/GetGsVParam/GetOsdConfigParam(2)/LoadExecPS2/SetGsHParam/SetGsVParam/SetOsdConfigParam(2)/SetPgifHandler/SetVSyncFlag/iGsGetIMR/iGsPutIMR/isceSifDmaStat and drops ChangeThreadStack/Exec/ForceRead/ForceWrite/Load/SetHeap -- full diff confirmed via `ee-nm` against both real objects) | **LANDED 2026-08-22** — 121/122 functions byte-exact, `.data` EXACT (16B), see "Milestone 1.5 klib.o RESULTS" below | 2.0 (122 of 137 real 2.0 names now shipped from klib.c; the other 15 -- the 14 intr.o/thread.o underscore-prefixed raw slots plus sceSifStopDma -- ship from their own tiny members, a deliberate Milestone 1.5 split; SyncDCache/iSyncDCache have no raw slot left in the real 2.0 object at all, cache.o's real logic fully supersedes them) |
 | glue.o      | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 13/17 byte-exact, see "Milestone 1.5 glue.o RESULTS" below | 2.0 |
 | deci2.o     | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 10/10 byte-exact, see "Milestone 1.5 deci2.o RESULTS" below | 2.0 |
 | tty.o       | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 3/7 byte-exact, see "Milestone 1.5 tty.o RESULTS" below | 2.0 |
@@ -384,17 +403,23 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          `other->pktaddr = other;`, confirmed present in both
          reference objects but absent from the shipped 1.0-vintage
          source) -- DONE 2026-08-22, 3/22 byte-exact, see "Milestone
-         1.5 sifrpc.o RESULTS" below and issues.txt #34.  Current
-         per-member status for all 17 real 2.0 members: "STATUS TABLE
-         — SDK 2.0 / Milestone 1.5" above.  The last remaining member
-         (klib.o, a carryover, full rebuild not started) plus the empty
-         iopinfo.o placeholder (no work needed) stay out of scope for
-         now; 1.0-vintage klib.c (now missing 15 more
-         names than its 1.0 landing, see its own table row) mixes fine
-         with 2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
-         glue.o/filestub.o/intr.o/thread.o/iopreset.o/tlbfunc.o/
-         tlbtrap.o/kprintf.o/sifcmd.o/sifrpc.o since the SIF RPC ABI didn't change between 1.0 and
-         2.0.
+         1.5 sifrpc.o RESULTS" below and issues.txt #34.  Fourteenth
+         and last real member, same day (2026-08-22): klib.o -- the
+         eighth carryover, and by far the cleanest full-member landing
+         of the milestone: 121/122 functions byte-exact, `.data` EXACT.
+         5 same-slot renames, one demotion back to an anonymous RFU
+         slot, 21 newly-named entries at former RFU placeholders (all
+         signatures cross-checked against ps2sdk's kernel.h), one real
+         bug fixed (`RemoveSbusIntcHandler` sharing `AddSbusIntcHandler`'s
+         syscall slot in 1.0's still-shipped source), and six
+         pre-RE convenience-split files absorbed back in -- DONE
+         2026-08-22, see "Milestone 1.5 klib.o RESULTS" below and
+         issues.txt #35.  Current per-member status for all 17 real
+         2.0 members: "STATUS TABLE — SDK 2.0 / Milestone 1.5" above.
+         **Milestone 1.5 is now COMPLETE**: all 17 real members plus
+         the empty iopinfo.o placeholder are landed and integrated;
+         `libkernl.a`/`libkernl_sky.a` build entirely from 2.0-vintage
+         sources except `padstub.o` (no 2.0 counterpart exists at all).
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
@@ -2138,3 +2163,123 @@ zero warnings on the 990721 parity compiler, freesce's own installed
 from `$(PARITYREF)` to `$(PARITYREF20)`, matching every other rebuilt-
 in-place 2.0 carryover; the full suite re-run afterward shows no
 regressions in any of the other 17 already-landed members.
+
+## Milestone 1.5 klib.o RESULTS (landed 2026-08-22)
+
+`klib.o` LANDED: `ee/src/lib/kernl/klib.c` rebuilt in place against
+the DTL-S12010 reference (`$(PARITYREF20)/klib.o`). Fourteenth
+Milestone 1.5 member, eighth carryover, and the **last real member of
+the 17** -- this completes Milestone 1.5. 121/122 functions land
+EXACT (only `SetGsCrt`, an untouched function carrying the same
+`short`/`uint16_t` compiler width-safety residual documented in 1.0's
+own landing, is not), and `.data` is EXACT (16B, `__ps2_klibinfo__`).
+By far the cleanest full-member landing across both milestones.
+
+### The real 2.0/1.0 diff, confirmed via `ee-nm` against both reference objects
+
+Every one of 2.0's 137 raw-syscall symbols was extracted mechanically
+(`ee-objdump -d` + the `li $v1,N` immediate) and diffed slot-by-slot
+against 1.0's 130, not eyeballed. Five names rename in place, same
+slot: `Load`(6)->`LoadExecPS2`, `Exec`(7)->`ExecPS2`,
+`ForceRead`(110)->`SetOsdConfigParam2`, `ForceWrite`(111)->
+`GetOsdConfigParam2`, `SetHeap`(123)->`ExecOSD`. One name demotes back
+to an anonymous RFU slot -- the only 1.0 name 2.0 drops outright
+rather than renaming or keeping: `ChangeThreadStack`(63)->`RFU063`.
+Twenty-one names are newly assigned at slots that were unused `RFUnnn`
+placeholders in 1.0: `SetOsdConfigParam`/`GetOsdConfigParam`/
+`GetGsHParam`/`GetGsVParam`/`SetGsHParam`/`SetGsVParam` (74-79),
+`EnableIntcHandler`/`DisableIntcHandler`/`EnableDmacHandler`/
+`DisableDmacHandler` (92-95) plus their four i-variants (which have no
+1.0 RFU stand-in at all -- 1.0 never reserved negative slots there),
+`SetPgifHandler` (114), and `iGsGetIMR` (a new i-variant of the
+already-named `GsGetIMR`, no 1.0 counterpart). Signatures for all 21
+come from `ee/include/eekernel.h`, cross-checked against ps2sdk's
+independently-written `kernel.h` (`/u/aap/othersrc/ps2sdk`) --
+`SetOsdConfigParam(void *addr)`, `ExecPS2(void *entry, void *gp, int
+num_args, char *args[])`, etc. Byte-parity never depends on the
+signature (the wrapper's compiled bytes are the same 4 instructions
+regardless, per the file's own header comment), so this only matters
+for future callers, not for this landing's score -- but it is a real
+correction versus 1.0's own guessed `Exec(gp, entry, argc, argv)`
+parameter order, which ps2sdk's `ExecPS2(entry, gp, ...)` reverses.
+
+### One real bug found and fixed, not a residual
+
+`RemoveSbusIntcHandler` shares `AddSbusIntcHandler`'s syscall slot
+(10) in the CURRENTLY-SHIPPED 1.0-vintage source -- confirmed from
+1.0's own `klib.o` (`ee-nm` shows both `AddSbusIntcHandler` and
+`RemoveSbusIntcHandler` compiling `li $v1,10`), not assumed. A genuine
+SCE pre-release defect, the same class as the two 1.0-landing bugs in
+issues.txt #18/#21, not a freesce miswrite. 2.0 gives
+`RemoveSbusIntcHandler` its own slot, 11; this file (now 2.0-vintage)
+reproduces the fix and lands `RemoveSbusIntcHandler: EXACT` against
+the real 2.0 object.
+
+### Six pre-RE files absorbed back in
+
+`AddIntcHandler2.c`, `AddDmacHandler2.c`, `EndOfHeap.c`,
+`SetVSyncFlag.c`, `iGsPutIMR.c`, `isceSifDmaStat.c` all dated to
+freesce's initial import (2026-08-15, `git log --follow` confirms) --
+pre-RE convenience splits made before this byte-parity track existed,
+never a documented Milestone 1.5 decision the way the underscore-
+prefixed intr.c/thread.c slots and `sceSifStopDma.c` were. Since the
+real 2.0 `klib.o` genuinely contains all six symbols as plain raw
+syscalls (confirmed via the slot-by-slot `ee-nm` diff above -- these
+are not "real logic" replacements the way cache.o's SyncDCache is),
+they were folded back into `klib.c` and their standalone files
+deleted, exactly the policy 1.0's own landing used for its 29 absorbed
+files (issues.txt #18). `klibinfo20.c`'s lone symbol,
+`__ps2_klibinfo__` (the eeloadfile.o link-completeness shim added
+because klib.c stayed 1.0-vintage at the time -- see "Milestone 1.5
+eeloadfile.o RESULTS" above), moved into `klib.c` directly and that
+shim file is deleted too, per its own header comment's stated plan.
+
+**Deliberately NOT absorbed**, unlike those six: the 14 raw
+underscore-prefixed slots intr.c/thread.c call down into (`_EnableIntc`
+etc., `_iRotateThreadReadyQueue`, `_iWakeupThread`) and `sceSifStopDma`
+-- all 15 confirmed present in the real 2.0 `klib.o`'s own symbol
+table, but they stay in their own tiny KERNLFUNCS members per
+Milestone 1.5's own prior, documented decision (see the intr.o/
+thread.o and iopreset.o RESULTS sections above), not re-litigated
+here. `SyncDCache`/`iSyncDCache` are NOT among these 15 and needed no
+decision either way: the real 2.0 `klib.o` drops both syscall slots
+entirely (confirmed absent from the `ee-nm` dump), since cache.o's
+real logic fully supersedes them with no raw stand-in surviving --
+unlike the intr/thread names, which the real object keeps as raw
+underscore-prefixed pass-throughs alongside intr.c/thread.c's real
+public wrappers.
+
+### `noreturn` and the pre-existing warning class
+
+`LoadExecPS2` and `ExecOSD` are `noreturn` per ps2sdk's kernel.h (they
+transfer control to the loaded/rebooted program and never return to
+the caller) -- written the same way `Exit`/`ExitThread` already were
+in the 1.0 landing: call the raw syscall, then fall off the end with
+no explicit `return`. Both of those already-landed functions carry a
+pre-existing "`'noreturn' function does return`" warning under
+freesce's own installed gcc and a direct ps2dev gcc 15 `-Wall` build
+-- confirmed by rebuilding the UNMODIFIED prior `klib.c` in isolation:
+the warning was already there for `Exit`/`ExitThread` before this
+session, not introduced by it. The two new `noreturn` functions carry
+the identical warning, the same accepted class, not a new one. The
+990721 parity compiler itself (gcc 2.9) does not emit this warning at
+all -- the actual parity build is zero-warnings in both the old and
+new code.
+
+### Build and regression check
+
+`make libs` builds both `libkernl.a` and `libkernl_sky.a` clean.
+`Makefile`'s `kernl-check` line for klib.o was retargeted from
+`$(PARITYREF)` to `$(PARITYREF20)`; the full suite re-run afterward
+shows no regressions in any of the other 16 already-landed members
+(every score matches its previously-recorded value exactly). No
+undefined symbols beyond the pre-existing newlib/libgcc externs.
+`SetGsCrt`'s lone residual is untouched, pre-existing 1.0-landing
+territory (issues.txt #18), not something this session's changes
+touched or introduced.
+
+**This closes out Milestone 1.5.** All 17 real SDK 2.0 members plus
+the empty `iopinfo.o` placeholder are landed and integrated;
+`libkernl.a`/`libkernl_sky.a` build entirely from 2.0-vintage sources
+except `padstub.o` (no 2.0 counterpart exists). Next real
+milestone-forward work is Milestone 2 (2.4 diff-forward, 22 members).

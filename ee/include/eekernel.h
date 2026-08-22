@@ -316,12 +316,41 @@ int AddDmacHandler2(int dmac, int (*handler)(int, void *, void *), int next,
 		    void *arg);
 int RemoveDmacHandler(int dmac, int hid);
 
+/* Enable/disable a handler already registered via Add{Intc,Dmac}Handler,
+ * without removing it -- NEW at 2.0 (klib.o, syscalls 92-95); cross-
+ * checked against ps2sdk's kernel.h for signature (byte-parity does not
+ * depend on it, see klib.c). */
+void EnableIntcHandler(uint32_t cause);
+void iEnableIntcHandler(uint32_t cause);
+void DisableIntcHandler(uint32_t cause);
+void iDisableIntcHandler(uint32_t cause);
+void EnableDmacHandler(uint32_t channel);
+void iEnableDmacHandler(uint32_t channel);
+void DisableDmacHandler(uint32_t channel);
+void iDisableDmacHandler(uint32_t channel);
+
 /* nonzero while running in interrupt context */
 int QueryIntrContext(void);
 
 void *SetDebugHandler(int cause,
 		      void (*h)(uint32_t, uint32_t, uint32_t, uint32_t,
 				uint32_t, uint128_t *));
+
+/* ------------------------------------------------------------------ *
+ *  OSD / GS configuration -- NEW at 2.0 (klib.o, syscalls 74-79/110/  *
+ *  111/114); cross-checked against ps2sdk's kernel.h for signature   *
+ *  (byte-parity does not depend on it, see klib.c)		      *
+ * ------------------------------------------------------------------ */
+
+void SetOsdConfigParam(void *addr);
+void GetOsdConfigParam(void *addr);
+void GetGsHParam(void *addr1, void *addr2, void *addr3);
+int  GetGsVParam(void);
+void SetGsHParam(void *addr1, void *addr2, void *addr3, void *addr4);
+void SetGsVParam(int arg1);
+void SetOsdConfigParam2(void *config, int size, int offset);
+void GetOsdConfigParam2(void *config, int size, int offset);
+void SetPgifHandler(void *handler);
 
 /* ------------------------------------------------------------------ *
  *  TLB entries -- NEW at 2.0 (tlbfunc.o); no 1.0 equivalent	      *
@@ -422,6 +451,11 @@ int iGetTimerUsedUnusedCounters(int *pnUsed, int *pnUnused);
 int ExpandScratchPad(uint32_t size);
 
 void LoadExecPS2(const char *path, int argc, char *argv[]);
+/* NEW at 2.0 (klib.o syscall 7, renamed from 1.0's Exec; syscall 123,
+ * renamed from 1.0's SetHeap) -- signatures/argument order per ps2sdk's
+ * kernel.h, cross-checked since neither is byte-parity-relevant. */
+int  ExecPS2(void *entry, void *gp, int num_args, char *args[]);
+void ExecOSD(int num_args, char *args[]);
 void Exit(int n);
 
 /*

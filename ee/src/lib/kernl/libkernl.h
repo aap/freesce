@@ -192,6 +192,7 @@ int      SetGsCrt(short inter, short omode, short ffmode);
 uint64_t GsPutIMR(uint64_t imr);
 uint64_t GsGetIMR(void);
 uint64_t iGsPutIMR(uint64_t imr);
+uint64_t iGsGetIMR(void);
 int      SetVSyncFlag(int *flag0, int *flag1);
 
 #endif /* _FREESCE_LIBKERNL_H_ */
