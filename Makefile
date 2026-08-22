@@ -549,7 +549,7 @@ kernl-check:
 	python3 scripts/memberdiff.py $(PARITYREF20)/tlbfunc.o ee/src/lib/kernl/tlbfunc.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF20)/tlbtrap.o ee/src/lib/kernl/tlbtrap.s -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/klib.o ee/src/lib/kernl/klib.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
+	python3 scripts/memberdiff.py $(PARITYREF20)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
 	python3 scripts/memberdiff.py $(PARITYREF)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include
 	KERNL_CC=$(PARITYCC20B) python3 scripts/memberdiff.py $(PARITYREF20)/kprintf.o ee/src/lib/kernl/kprintf.c -I ee/include
 

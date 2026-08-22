@@ -10,24 +10,56 @@
  * header, they just only look at the first two words.
  *
  * The runtime state (_data_table in the reference) is one 8-word struct:
- *   [0] uncached _packet_buffer pointer   [1] uncached _send_buffer pointer
+ *   [0] uncached _pckt_buffer pointer     [1] uncached _send_buffer pointer
  *   [2] iopbuf: IOP-side receive address  [3] sys handler table pointer
  *   [4] sys handler table slot count      [5] user handler table pointer
  *   [6] user handler table slot count     [7] soft_reg pointer
- * (word indices; see the struct below). Cross-checked field for field
- * against ps2sdk's independently-written ee/kernel/src/sifcmd.c, which
- * says outright that its analogous `struct cmd_data` is "binary
- * compatible with the SCE libs" -- same 8 words in the same order, just
- * ps2sdk's `unused`/`iopbuf` naming makes word[2]'s purpose obvious,
- * where the 1.0 disassembly alone did not (see _change_addr below).
- * sceSifInitCmd default-points the sys table at _sys_buffer, a zeroed
- * 32-slot (256B) array; sceSifSetSysCmdBuffer/SetCmdBuffer just
- * overwrite the pointer+count pair, same as the reference.
+ * (word indices; see the struct below, UNCHANGED at 2.0 -- confirmed field
+ * for field against the 2.0 object, every access site reads the same byte
+ * offset it did in 1.0). Cross-checked field for field against ps2sdk's
+ * independently-written ee/kernel/src/sifcmd.c, which says outright that
+ * its analogous `struct cmd_data` is "binary compatible with the SCE
+ * libs" -- same 8 words in the same order, just ps2sdk's `unused`/`iopbuf`
+ * naming makes word[2]'s purpose obvious, where the 1.0 disassembly alone
+ * did not (see _change_addr below). sceSifInitCmd default-points the sys
+ * table at _sys_buffer, a zeroed 32-slot (256B) array; sceSifSetSysCmdBuffer/
+ * SetCmdBuffer just overwrite the pointer+count pair, same as the reference.
  *
- * Reconstructed from SCE's 1.0 sifcmd.o (DTL-S12000).
+ * Reconstructed from SCE's 1.0 sifcmd.o (DTL-S12000), then rebuilt at 2.0's
+ * shape (DTL-S12010) -- 0/9 byte-identical to 1.0, see LIBKERNL-PLAN.md's
+ * "Milestone 1.5 sifcmd.o RESULTS" for the real 2.0 changes:
+ *
+ * (1) `_sceSifInitCheck` (1.0, dead: never read or written by the object)
+ *     becomes `_cmd_init_check`, a REAL init/exit guard -- sceSifInitCmd now
+ *     skips its whole body on a second call unless sceSifExitCmd ran first.
+ *     1.0 had no such guard: calling sceSifInitCmd twice would register a
+ *     second DMAC5 handler and re-run the whole handshake.
+ * (2) A new pre-flight step after EnableDmac(5): clear a stale D_STAT SIF0
+ *     (channel 5) completion flag if set, then call sceSifSetDChain() if
+ *     the SIF0 DMA channel's tag-transfer ("start") bit isn't already set.
+ *     Confirmed byte for byte against ps2sdk's independent reimplementation
+ *     of this exact same pair of checks (its DMAC_COMM_STAT/STAT_SIF0 and
+ *     DMAC_SIF0_CHCR/CHCR_STR match D_STAT/D_STAT_CIS5_M and D5_CHCR/
+ *     D_CHCR_STR_M here bit for bit).
+ * (3) The fast-reinit CHANGE_SADDR packet moves from a stack local to
+ *     static storage (`_csdata`): the call that sends it is now a genuine
+ *     tail call (frame popped before the jump), so a stack local would not
+ *     survive to be read.
+ * (4) `sif0_handleid` shrinks from a 2-slot array (index 1 was always dead
+ *     in 1.0 too) to a single int; sceSifExitCmd now resets
+ *     `_cmd_init_check` to 0 after tearing down, closing the loop with (1).
+ * (5) The disable-interrupts bracket at the top of sceSifInitCmd upgrades
+ *     from 1.0's bare unconditional `di` to the verified retry loop (di
+ *     does not take effect until the pipeline drains) already established
+ *     for cache.c/tty.c/glue.c; inlined raw asm here too, not a DIntr()
+ *     call, matching that same idiom.
+ * (6) _sceSifCmdIntrHdlr now `ei`s immediately after entry (nested-interrupt
+ *     friendly), before copying/dispatching the packet; 1.0 processes the
+ *     whole handler with interrupts still masked from the outer ISR chain.
  */
 #include "libkernl.h"
 #include "eekernel.h"
+#include <eeregs.h>
 #include <sif.h>
 #include <sifcmd.h>
 
@@ -39,7 +71,7 @@ typedef struct {
 } _CmdSlot;
 
 typedef struct {
-	void		*pbuf;		/* uncached _packet_buffer */
+	void		*pbuf;		/* uncached _pckt_buffer */
 	void		*sbuf;		/* uncached _send_buffer, otherwise unused */
 	void		*iopbuf;	/* IOP's receive buffer address */
 	_CmdSlot	*systab;
@@ -49,12 +81,13 @@ typedef struct {
 	unsigned int	*softreg;
 } _CmdData;
 
-static int _sceSifInitCheck = 0;
-static char _packet_buffer[128];
+static int _cmd_init_check = 0;
+static char _pckt_buffer[128];
 static char _send_buffer[64];
-static int sif0_handleid[2];
+static sceSifCmdCSData _csdata;
+static int sif0_handleid;
 static _CmdData _data_table;
-static _CmdSlot _sys_buffer[32];
+static _CmdSlot _sys_buffer[32] __attribute__((aligned(64)));
 static unsigned int soft_reg[32];
 
 /* ------------------------------------------------------------------ *
@@ -119,62 +152,70 @@ static int _sceSifCmdIntrHdlr(int channel);
 /* The handshake mirrors ps2sdk's sceSifInitCmd() step for step (poll
  * SIF_SMFLG for SIF_STAT_CMDINIT, ack it, exchange buffer addresses),
  * down to which register carries which value -- see the comment on
- * SIF_MAINADDR et al in <sif.h>.  Two differences from ps2sdk, both
- * taken as-is from the reference: no "already initialized" guard (see
- * the note on _sceSifInitCheck at the top of this file -- it exists in
- * .data but nothing in this object ever reads or writes it), and the
- * fast-reinit path (IOP already has our SUBADDR) hands the IOP the
- * *cached* address of _packet_buffer, not the uncached one stored in
- * _data_table.pbuf. */
+ * SIF_MAINADDR et al in <sif.h>.  One difference from ps2sdk, taken
+ * as-is from the reference: the fast-reinit path (IOP already has our
+ * SUBADDR) hands the IOP the *cached* address of _pckt_buffer, not the
+ * uncached one stored in _data_table.pbuf. */
 void
 sceSifInitCmd(void)
 {
 	int i;
 
-	__asm__ __volatile__("di");
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
 
-	_data_table.pbuf = UNCACHED(_packet_buffer);
-	_data_table.sbuf = UNCACHED(_send_buffer);
-	_data_table.iopbuf = 0;
-	_data_table.systab = _sys_buffer;
-	_data_table.syscount = 32;
-	_data_table.usertab = 0;
-	_data_table.usercount = 0;
-	_data_table.softreg = soft_reg;
-
-	for (i = 0; i < 32; i++) {
-		_sys_buffer[i].func = 0;
-		_sys_buffer[i].data = 0;
-	}
-	for (i = 0; i < 32; i++)
-		soft_reg[i] = 0;
-
-	_sys_buffer[0].func = _change_addr;
-	_sys_buffer[1].func = _set_sreg;
-	_sys_buffer[1].data = &_data_table;
-	_sys_buffer[0].data = &_data_table;
-
-	__asm__ __volatile__("ei");
-	FlushCache(0);
-
-	sif0_handleid[0] = AddDmacHandler(5, _sceSifCmdIntrHdlr, 0);
-	EnableDmac(5);
-
-	if ((_data_table.iopbuf = (void *)sceSifGetReg(SIF_SYSREG_SUBADDR)) != 0) {
-		sceSifCmdCSData packet;
-
-		packet.newaddr = _packet_buffer;
-		sceSifSendCmd(SIF_CMDC_CHANGE_SADDR, &packet, sizeof packet, 0, 0, 0);
+	if (_cmd_init_check) {
+		__asm__ volatile("ei" ::: "memory");
 	} else {
-		sceSifSetReg(SIF_MAINADDR, (unsigned int)_packet_buffer);
-		sceSifSetReg(SIF_MSFLG, SIF_STAT_CMDINIT);
-		while (!(sceSifGetReg(SIF_SMFLG) & SIF_STAT_CMDINIT))
-			;
-		sceSifSetReg(SIF_SMFLG, SIF_STAT_CMDINIT);
+		_cmd_init_check = 1;
 
-		_data_table.iopbuf = (void *)sceSifGetReg(SIF_SUBADDR);
-		sceSifSetReg(SIF_SYSREG_SUBADDR, (unsigned int)_data_table.iopbuf);
-		sceSifSetReg(SIF_SYSREG_MAINADDR, (unsigned int)&_data_table);
+		_data_table.pbuf = UNCACHED(_pckt_buffer);
+		_data_table.sbuf = UNCACHED(_send_buffer);
+		_data_table.iopbuf = 0;
+		_data_table.systab = _sys_buffer;
+		_data_table.syscount = 32;
+		_data_table.usertab = 0;
+		_data_table.usercount = 0;
+		_data_table.softreg = soft_reg;
+
+		for (i = 0; i < 32; i++) {
+			_sys_buffer[i].func = 0;
+			_sys_buffer[i].data = 0;
+		}
+		for (i = 0; i < 32; i++)
+			soft_reg[i] = 0;
+
+		_sys_buffer[0].func = _change_addr;
+		_sys_buffer[1].func = _set_sreg;
+		_sys_buffer[1].data = &_data_table;
+		_sys_buffer[0].data = &_data_table;
+
+		__asm__ volatile("ei" ::: "memory");
+		FlushCache(0);
+
+		sif0_handleid = AddDmacHandler(5, _sceSifCmdIntrHdlr, 0);
+		EnableDmac(5);
+
+		if (*D_STAT & D_STAT_CIS5_M)
+			*D_STAT = D_STAT_CIS5_M;
+		if (!(*D5_CHCR & D_CHCR_STR_M))
+			sceSifSetDChain();
+
+		if ((_data_table.iopbuf = (void *)sceSifGetReg(SIF_SYSREG_SUBADDR)) != 0) {
+			_csdata.newaddr = _pckt_buffer;
+			sceSifSendCmd(SIF_CMDC_CHANGE_SADDR, &_csdata, sizeof _csdata, 0, 0, 0);
+		} else {
+			sceSifSetReg(SIF_MAINADDR, (unsigned int)_pckt_buffer);
+			sceSifSetReg(SIF_MSFLG, SIF_STAT_CMDINIT);
+			while (!(sceSifGetReg(SIF_SMFLG) & SIF_STAT_CMDINIT))
+				;
+			sceSifSetReg(SIF_SMFLG, SIF_STAT_CMDINIT);
+
+			_data_table.iopbuf = (void *)sceSifGetReg(SIF_SUBADDR);
+			sceSifSetReg(SIF_SYSREG_SUBADDR, (unsigned int)_data_table.iopbuf);
+			sceSifSetReg(SIF_SYSREG_MAINADDR, (unsigned int)&_data_table);
+		}
 	}
 }
 
@@ -314,6 +355,8 @@ _sceSifCmdIntrHdlr(int channel)
 	u_long128 packet[8];
 	int size, pktquads;
 
+	__asm__ volatile("ei" ::: "memory");
+
 	header = dt->pbuf;
 	size = header->psize;
 	if (size == 0)
@@ -422,5 +465,6 @@ void
 sceSifExitCmd(void)
 {
 	DisableDmac(5);
-	RemoveDmacHandler(5, sif0_handleid[0]);
+	RemoveDmacHandler(5, sif0_handleid);
+	_cmd_init_check = 0;
 }

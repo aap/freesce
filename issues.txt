@@ -1635,3 +1635,91 @@ robustness gaps in the verification tooling, not yet fixed.
     the session.  `make libs' builds both archives clean with zero
     warnings; full kernl-check re-run shows no regressions in any of
     the other 16 already-landed members.
+
+#33 sifcmd.o REBUILT for SDK 2.0: twelfth Milestone 1.5 member, the
+    sixth carryover.  Picked next for having the smallest scoped diff
+    of the three remaining real 2.0 members (klib/sifcmd/sifrpc): an
+    `ee-nm' symbol diff run when Milestone 1.5 was first scoped showed
+    no public function added or dropped, just two new file-static
+    names (`_cmd_init_check'/`_csdata') and one rename
+    (`_packet_buffer'->`_pckt_buffer').  Confirmed real, not cosmetic:
+    (1) `_sceSifInitCheck' (1.0: present in .data but never read or
+    written anywhere in the object -- a dead flag) becomes
+    `_cmd_init_check', a REAL init/exit guard.  1.0's sceSifInitCmd has
+    no such guard at all: calling it twice re-registers a second DMAC5
+    handler and re-runs the whole handshake, a real latent bug 2.0
+    closes.  sceSifExitCmd now resets the flag after tearing down.
+    (2) A new hardware pre-flight check right after EnableDmac(5):
+    clear a stale D_STAT SIF0 (DMA channel 5) completion flag if set
+    (write-1-to-clear), then call the already-existing `sceSifSetDChain()'
+    (a klib.o raw-syscall-table name, unchanged) if the SIF0 channel's
+    D5_CHCR "start/busy" bit isn't already set.  Confirmed bit-for-bit
+    against ps2sdk's independent reimplementation of this exact pair of
+    checks (`/u/aap/othersrc/ps2sdk/ee/kernel/src/sifcmd.c`'s
+    `DMAC_COMM_STAT'/`STAT_SIF0' and `DMAC_SIF0_CHCR'/`CHCR_STR' match
+    freesce's own pre-existing `D_STAT'/`D_STAT_CIS5_M' and
+    `D5_CHCR'/`D_CHCR_STR_M' eeregs.h macros exactly) -- strong
+    independent corroboration for a hardware-register-level finding.
+    (3) The fast-reinit CHANGE_SADDR packet (sent when the IOP already
+    has our SUBADDR) moves from a stack-local `sceSifCmdCSData packet;'
+    to file-static `_csdata': the call site is now a genuine tail call
+    (frame popped via `addiu sp' in the delay slot before the `j'), so
+    a stack local's storage would not survive to be read by the callee.
+    (4) `sif0_handleid' shrinks from a 2-slot array to a single int --
+    index 1 was dead in 1.0 too, never read anywhere.
+    (5) sceSifInitCmd's top-of-function `di' upgrades from 1.0's bare
+    unconditional form to the verified retry loop (`di; sync.p; retry
+    until Status.EIE clears') already established for cache.c/tty.c/
+    glue.c this same reconstruction pass -- inlined raw asm, not a
+    DIntr() call, same idiom (confirmed no DIntr/EIntr relocation in
+    the object).
+    (6) `_sceSifCmdIntrHdlr' (the DMAC5 interrupt handler) now `ei's
+    immediately on entry, before copying or dispatching the packet --
+    nested-interrupt-friendly; 1.0 runs the whole handler with
+    interrupts still masked from the outer ISR chain.
+    One real lever, not just register-allocation noise: the first
+    draft's `if (_cmd_init_check) { ei(); return; }` early-return guard
+    put the SKIP path as gcc's fall-through and the big setup as a jump
+    target -- backwards from the reference, which falls through into
+    the big setup and jumps away only for the already-initialized
+    case.  Rewriting as a plain `if (check) {ei} else {big setup}'
+    with nothing textually after it recovered the branch direction
+    (and about 8 of the 12 missing instructions) immediately -- same
+    "textual branch order picks gcc's fall-through arm" lever
+    eeloadfile.o's session already documented, now confirmed to apply
+    to an early-return-shaped guard clause too, not just an if/else
+    with two full bodies.
+    7/16 functions land EXACT (`_set_sreg'/`_change_addr'/
+    `sceSifGetSreg'/`sceSifSetSreg'/`sceSifGetDataTable'/
+    `sceSifSetCmdBuffer'/`sceSifSetSysCmdBuffer' -- all completely
+    unchanged from 1.0, still byte-exact); `.data'/`.bss' both EXACT.
+    The remaining functions carry residuals already documented and
+    ACCEPTED for this exact file's 1.0 landing (issues.txt #19),
+    re-confirmed unchanged by diffing the untouched 1.0 source against
+    the 1.0 reference again this session: `sceSifAddCmdHandler'/
+    `RemoveCmdHandler' (register-choice only, ratio 0.58-0.60),
+    `_sceSifSendCmd' (0.67, unchanged source, same class),
+    `sceSifSendCmd'/`isceSifSendCmd' (0.94, the standard "jal target
+    address only" false positive), `sceSifWriteBackDCache' (hand-
+    written asm, 0.86, unchanged from 1.0's own accepted residual) and
+    `_sceSifCmdIntrHdlr' (0.23 here vs 1.0's already-documented 0.28:
+    same fully-understood cause, a redundant bitfield-mask-then-
+    slt/movn dead-code sequence gcc's reference build emits that always
+    resolves to the simpler `(size+15)>>4' this file writes directly --
+    not a new gap, just a larger one now that the reference function
+    itself grew two extra instructions for the new early-`ei'.
+    `sceSifExitCmd' is one `nop' short (13/14) -- pure trailing
+    alignment padding in the reference object (every instruction
+    before it is byte-identical), the same false-positive class
+    documented elsewhere in this tree.  `_sys_buffer' needed
+    `__attribute__((aligned(64)))` to reproduce an 8-byte gap the
+    reference's own .bss layout shows between `_data_table' and
+    `_sys_buffer' (confirmed via `readelf -s' symbol-boundary
+    arithmetic, the same method the filestub/padstub/iopheap review
+    established: a size a plain offset diff misses because nothing
+    else bounds the gap from above). `make libs' builds both archives
+    clean with zero warnings on the parity compiler, freesce's own
+    installed toolchain, AND a direct ps2dev gcc 15 build; full
+    `kernl-check' re-run (after retargeting sifcmd.o's own line from
+    $(PARITYREF) to $(PARITYREF20) in the Makefile) shows no
+    regressions in any of the other 16 already-landed members.

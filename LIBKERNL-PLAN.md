@@ -8,7 +8,7 @@ method, decisions.  Update as members land.
 - **SDK 1.0 (DTL-S12000, 12 members): DONE.**  All 12 landed and
   integrated 2026-08-21.  Detail: "STATUS TABLE — SDK 1.0" below.
 - **SDK 2.0 (DTL-S12010, 17 members) — Milestone 1.5, IN PROGRESS.**
-  12 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
+  13 of 17 real members reconstructed at 2.0 vintage: `eeloadfile.o`
   (landed 2026-08-21, unblocking librw's `sceSifLoadModule`), `cache.o`
   (landed 2026-08-21, real SyncDCache/InvalidDCache + i-variants,
   superseding 1.0's two syscall-slot stand-ins of the same names),
@@ -68,18 +68,27 @@ method, decisions.  Update as members land.
   byte-matches freesce's own installed 991111 toolchain, not the
   990721 parity compiler used everywhere else in this tree — see
   "Milestone 1.5 kprintf.o RESULTS" below for why that's not
-  surprising). The other 3 real carryovers (klib/sifcmd/sifrpc still
-  need a full rebuild at 2.0's shape) plus the empty `iopinfo.o`
+  surprising), and `sifcmd.o` (landed 2026-08-22, twelfth, the sixth
+  carryover: no public function added or dropped, but a REAL init/exit
+  guard replaces a dead 1.0 flag — 1.0's `sceSifInitCmd` had no
+  idempotency check at all and would double-register its DMAC5 handler
+  on a second call — plus a new SIF0 DMA channel pre-flight check
+  (clear a stale D_STAT completion bit, call the already-existing
+  `sceSifSetDChain()` if the channel's D5_CHCR "start" bit isn't set
+  yet) confirmed bit-for-bit against ps2sdk's independent
+  reimplementation of the same two checks. See "Milestone 1.5
+  sifcmd.o RESULTS" below). The other 2 real carryovers (klib/sifrpc
+  still need a full rebuild at 2.0's shape) plus the empty `iopinfo.o`
   placeholder (no work needed) are NOT started.  Detail: "STATUS
   TABLE — SDK 2.0 / Milestone 1.5" below.
 - **What freesce actually ships today is a deliberate vintage mix**,
   not a pure 2.0 (or pure 1.0) archive: `libkernl.a`/`libkernl_sky.a`
-  build from 1.0-vintage klib/sifcmd/sifrpc (all still the
+  build from 1.0-vintage klib/sifrpc (both still the
   members LANDED under the 1.0 milestone, klib.c now minus its old
   SyncDCache/iSyncDCache syscall slots, minus the 12 Intc/Dmac/Alarm
   names and 2 ThreadReadyQueue/Wakeup names intr.c/thread.c now
   supersede, *and* minus its old RFU107 slot, now `sceSifStopDma.c`)
-  plus twelve 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
+  plus thirteen 2.0-vintage members: `eeloadfile.o` (replacing 1.0's
   `eeloadelf.o`, plus its link-completeness shim `klibinfo20.c`),
   `cache.o` (new at 2.0, no 1.0 file to replace), `filestub.o`
   (rebuilt in place, absorbing 1.0's `eestub.o` -- now retired --
@@ -90,15 +99,15 @@ method, decisions.  Update as members land.
   `sceSifExitRpc`, directly into the still-1.0-vintage `sifrpc.c`),
   `tlbfunc.o`/`tlbtrap.o` (both new at 2.0, no 1.0 file to replace —
   TLB entry manipulation and the TLB-refill/debug exception vectors),
-  `iopheap.o`/`deci2.o`/`tty.o`/`glue.o` (all four rebuilt in
-  place, same member name both vintages), and `kprintf.o` (also
+  `iopheap.o`/`deci2.o`/`tty.o`/`glue.o`/`sifcmd.o` (all five rebuilt
+  in place, same member name both vintages), and `kprintf.o` (also
   rebuilt in place, same member name both vintages, same 9-function
   symbol set). This is
   safe because the SIF RPC ABI didn't change between 1.0 and 2.0 —
   see the mix column in the 2.0 status table for exactly which
   vintage each currently-built member is.
 - **Next real milestone-forward work** is either (a) picking off more
-  of the 3 remaining 2.0 members (klib/sifcmd/sifrpc) if 2.0-specific
+  of the 2 remaining 2.0 members (klib/sifrpc) if 2.0-specific
   byte-parity becomes a goal in its own right, or (b) jumping straight
   to Milestone 2 (2.4
   diff-forward).  Neither is complete; see "Work order" below.
@@ -201,7 +210,7 @@ Full per-member diff/rationale in "Milestone 1.5 findings" below.
 | deci2.o     | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 10/10 byte-exact, see "Milestone 1.5 deci2.o RESULTS" below | 2.0 |
 | tty.o       | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 3/7 byte-exact, see "Milestone 1.5 tty.o RESULTS" below | 2.0 |
 | kprintf.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — 0/9 byte-exact but kprintf/scePrintf hit exact instruction counts, see "Milestone 1.5 kprintf.o RESULTS" below | 2.0 |
-| sifcmd.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
+| sifcmd.o    | carryover, no public fn added/dropped, real init/exit guard + SIF0 DMA pre-flight added | **LANDED 2026-08-22** — 7/16 byte-exact, see "Milestone 1.5 sifcmd.o RESULTS" below | 2.0 |
 | sifrpc.o    | carryover, 0/9 byte-identical      | not started    | 1.0 |
 | filestub.o  | carryover, grows to 8-fn `sce*` family (absorbs eestub's stubs as real implementations) | **LANDED 2026-08-21** — 3/12 byte-exact, see "Milestone 1.5 filestub.o RESULTS" below | 2.0 |
 | iopheap.o   | carryover, 0/9 byte-identical      | **LANDED 2026-08-21** — see "Milestone 1.5 iopheap.o RESULTS" below | 2.0 |
@@ -328,16 +337,28 @@ Then     Milestone 1.5: 2.0 diff-forward (DTL-S12010, Aug 2000 disc,
          now-redundant defensive reset) -- DONE 2026-08-21, 0/9
          byte-exact but kprintf/scePrintf hit exact instruction counts
          under 991111, see "Milestone 1.5 kprintf.o RESULTS" below and
-         issues.txt #32.  Current per-member status for all 17
-         real 2.0 members: "STATUS TABLE — SDK 2.0 / Milestone 1.5"
-         above.  The other 3 members (klib/sifcmd/sifrpc carryovers,
-         full rebuild not started) plus the empty iopinfo.o placeholder
-         (no work needed) stay out of scope for now; 1.0-vintage
-         klib/sifcmd/sifrpc (klib.c now missing 15 more names
-         than its 1.0 landing, see its own table row) mix fine with
-         2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
+         issues.txt #32.  Twelfth member, next session (2026-08-22):
+         sifcmd.o -- the sixth carryover, picked for having no public
+         function added or dropped (confirmed via the preliminary
+         ee-nm scoping pass), just two new file-statics and a rename.
+         The real content: a genuine init/exit guard (_cmd_init_check)
+         where 1.0 had a dead flag and no idempotency check at all (a
+         real latent double-init bug 2.0 closes), and a new SIF0 DMA
+         channel pre-flight step (clear a stale D_STAT completion bit,
+         conditionally call the already-existing sceSifSetDChain())
+         confirmed bit-for-bit against ps2sdk's independent
+         reimplementation of the same two register checks -- DONE
+         2026-08-22, 7/16 byte-exact, see "Milestone 1.5 sifcmd.o
+         RESULTS" below and issues.txt #33.  Current per-member status
+         for all 17 real 2.0 members: "STATUS TABLE — SDK 2.0 /
+         Milestone 1.5" above.  The other 2 members (klib/sifrpc
+         carryovers, full rebuild not started) plus the empty
+         iopinfo.o placeholder (no work needed) stay out of scope for
+         now; 1.0-vintage klib/sifrpc (klib.c now missing 15 more
+         names than its 1.0 landing, see its own table row) mix fine
+         with 2.0-vintage eeloadfile.o/cache.o/iopheap.o/deci2.o/tty.o/
          glue.o/filestub.o/intr.o/thread.o/iopreset.o/tlbfunc.o/
-         tlbtrap.o/kprintf.o since the SIF RPC ABI didn't change between 1.0 and
+         tlbtrap.o/kprintf.o/sifcmd.o since the SIF RPC ABI didn't change between 1.0 and
          2.0.
 Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
@@ -1784,3 +1805,132 @@ inputs, `e <= 31` for any `int` argument).
 freesce's own installed (991111) toolchain -- zero warnings after the
 `itof` fix. Full `kernl-check` re-run confirms no regressions in any
 of the other 16 already-landed members (1.0's 12 plus 2.0's other 10).
+
+## Milestone 1.5 sifcmd.o RESULTS (landed 2026-08-22)
+
+Twelfth member landed, the sixth carryover. Picked next because a
+preliminary `ee-nm` symbol diff (run back when Milestone 1.5 was first
+scoped) showed the smallest surface of the three remaining real
+members (klib/sifcmd/sifrpc): no public function added or dropped,
+just two new file-static names (`_cmd_init_check`/`_csdata`) and one
+rename (`_packet_buffer` -> `_pckt_buffer`). `.data`/`.bss` both EXACT
+(640B, confirming the full internal layout including the new statics'
+placement and an 8-byte alignment gap before `_sys_buffer`).
+
+### Real changes, not cosmetic residuals
+
+1. **A genuine init/exit idempotency guard, where 1.0 had a dead
+   flag.** 1.0's `.data` already carries a symbol named
+   `_sceSifInitCheck`, but nothing in the 1.0 object ever reads or
+   writes it -- confirmed dead when this file was first landed (see
+   the existing header comment, now updated). 2.0 renames it to
+   `_cmd_init_check` and makes it real: `sceSifInitCmd` checks it
+   under a verified-disable bracket and, if already set, just
+   re-enables interrupts and returns -- skipping the entire handshake,
+   including `AddDmacHandler`. Without this, 1.0's `sceSifInitCmd`
+   would register a *second* DMAC5 handler and redo the whole IOP
+   handshake on a second call, a real latent bug. `sceSifExitCmd` now
+   resets the flag after tearing down, so a later `sceSifInitCmd` can
+   fully reinitialize.
+2. **A new SIF0 DMA channel pre-flight check**, inserted right after
+   `EnableDmac(5)`: if `D_STAT`'s SIF0 (channel 5) completion bit is
+   set, clear it (write-1-to-clear); then, if the SIF0 channel's
+   `D5_CHCR` "start/busy" bit (`D_CHCR_STR_M`, bit 8) is *not* set,
+   call the already-existing `sceSifSetDChain()` (a klib.o raw-
+   syscall-table name, unchanged by this member) to enable it.
+   Confirmed bit-for-bit, not just plausible-looking, against ps2sdk's
+   independently-written `ee/kernel/src/sifcmd.c`
+   (`/u/aap/othersrc/ps2sdk`), which implements this *exact* same pair
+   of checks: `if (_lw(DMAC_COMM_STAT) & STAT_SIF0) _sw(STAT_SIF0,
+   DMAC_COMM_STAT); if (!(_lw(DMAC_SIF0_CHCR) & CHCR_STR))
+   sceSifSetDChain();` -- its `DMAC_COMM_STAT`/`STAT_SIF0` (0x1000e010,
+   0x20) and `DMAC_SIF0_CHCR`/`CHCR_STR` (0x1000c000, 0x100) match
+   freesce's own pre-existing `eeregs.h` macros `D_STAT`/
+   `D_STAT_CIS5_M` and `D5_CHCR`/`D_CHCR_STR_M` exactly -- strong
+   independent corroboration for a hardware-register-level finding
+   reached from disassembly alone.
+3. **The fast-reinit `CHANGE_SADDR` packet moves from a stack local to
+   file-static storage (`_csdata`).** In the branch taken when the IOP
+   already has our SUBADDR (i.e. sceSifInitCmd is running again after
+   an IOP-side reset, not an EE-side one), the packet handed to
+   `sceSifSendCmd` used to be a plain stack local in 1.0. At 2.0 the
+   call site compiles to a genuine tail call (`addiu sp,sp,N` in the
+   delay slot before a `j`, popping the frame before jumping) -- a
+   stack local's storage would not survive long enough for the callee
+   to read it, so the reference promotes it to a static
+   `sceSifCmdCSData` instead (sized 20B: a 16B `sceSifCmdHdr` + one
+   pointer, matching `_csdata`'s exact bss footprint).
+4. **`sif0_handleid` shrinks from a 2-slot array to a single `int`.**
+   Index 1 was dead in 1.0 too (never read anywhere in that object);
+   2.0 drops it.
+5. **`sceSifInitCmd`'s top-of-function `di` upgrades from 1.0's bare
+   unconditional form to the verified retry loop** (`di; sync.p;`
+   repeated until `Status.EIE` actually clears -- `di` does not take
+   effect until the pipeline drains) already established this session
+   for cache.c/tty.c/glue.c. Inlined raw asm here too, not a `DIntr()`
+   call (confirmed: zero `DIntr`/`EIntr` relocations in the object).
+6. **`_sceSifCmdIntrHdlr` (the DMAC5 interrupt handler) now `ei`s
+   immediately on entry**, before copying or dispatching the packet --
+   nested-interrupt-friendly. 1.0 runs the entire handler with
+   interrupts still masked from the outer ISR chain.
+
+### One real lever recovered mid-session
+
+The first draft wrote the new guard as an early-return: `if
+(_cmd_init_check) { ei(); return; }` followed by the unconditional big
+setup. That compiled with gcc treating the SKIP path as the
+fall-through and the big setup as a forward jump target -- backwards
+from the reference, which falls through into the big setup and jumps
+*away* only for the already-initialized case (`bnez
+_cmd_init_check,SKIP_LABEL` near the very top, `SKIP_LABEL` sitting
+right before the shared `ei`+restore+return tail). Rewriting as a
+plain `if (check) { ei(); } else { big setup }` with nothing textually
+after it recovered the branch direction immediately, closing about 8
+of the resulting 12-instruction gap in one change. Same "textual
+branch order picks gcc's fall-through arm" lever eeloadfile.o's
+session already documented (see [[freesce-re-method]]) -- now
+confirmed to apply to an early-return-shaped guard clause too, not
+just an if/else with two full bodies on both arms.
+
+### Remaining residuals (accepted class, re-confirmed as pre-existing)
+
+7/16 functions land EXACT: `_set_sreg`, `_change_addr`, `sceSifGetSreg`,
+`sceSifSetSreg`, `sceSifGetDataTable`, `sceSifSetCmdBuffer`,
+`sceSifSetSysCmdBuffer` -- all seven are completely untouched by any
+2.0 change and were already landed at 1.0. Every other function's
+residual was independently re-confirmed this session by diffing the
+*unmodified* 1.0 source against the 1.0 reference again (not assumed
+carried forward): `sceSifAddCmdHandler`/`RemoveCmdHandler` (register-
+choice only, ratio 0.58/0.60, unchanged from 1.0's own landing),
+`_sceSifSendCmd` (0.67 here vs 1.0's 0.78 -- same unchanged source,
+collateral register-pressure shift from elsewhere in the file, not a
+new gap), `sceSifSendCmd`/`isceSifSendCmd` (0.94, the standard "`jal`
+target address only" false positive this tree documents repeatedly),
+`sceSifWriteBackDCache` (hand-written asm, 0.86, unchanged from 1.0's
+own accepted residual) and `_sceSifCmdIntrHdlr` (0.23 here vs 1.0's
+already-documented 0.28 -- the exact same fully-understood cause: a
+redundant bitfield-mask-then-`slt`/`movn` dead-code sequence gcc's
+reference build emits that always resolves to the simpler
+`(size+15)>>4` this file writes directly; the ratio is lower only
+because the reference function itself grew by the new early-`ei` and
+a couple of restructured branches, not because the residual got worse
+in kind). `sceSifExitCmd` is one `nop` short (13/14 instructions,
+otherwise byte-identical) -- pure trailing alignment padding in the
+reference object, the same false-positive class documented elsewhere
+in this tree (see [[freesce-re-method]]'s "assembler-inserted padding
+is not source"). `_sys_buffer` needed
+`__attribute__((aligned(64)))` to reproduce an 8-byte gap the
+reference's own `.bss` layout shows between `_data_table` and
+`_sys_buffer`, found via `readelf -s` symbol-boundary arithmetic (no
+`.size` directives from this compiler, so a gap only shows up as the
+next symbol's address minus the true content size) -- the same method
+that caught the filestub/padstub/iopheap `.bss` sizing bugs during the
+2026-08-16 review round.
+
+`make libs` builds both `libkernl.a` and `libkernl_sky.a` clean with
+zero warnings on the 990721 parity compiler, freesce's own installed
+991111 toolchain, and a direct `ee-gcc` (gcc 15, ps2dev) build with
+`-Wall`. `Makefile`'s `kernl-check` line for sifcmd.o was retargeted
+from `$(PARITYREF)` to `$(PARITYREF20)`, matching every other rebuilt-
+in-place 2.0 carryover; the full suite re-run afterward shows no
+regressions in any of the other 16 already-landed members.
