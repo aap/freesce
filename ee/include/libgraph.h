@@ -311,7 +311,8 @@ void sceGsSetHalfOffset2(sceGsDrawEnv2 *draw, short centerx, short cyntery, shor
 void sceGsSetDefDBuffDc(sceGsDBuffDc *db, short psm, short w, short h, short ztest, short zpsm, short clear);
 int sceGsSwapDBuffDc(sceGsDBuffDc *db, int id);
 
-void *sceGsGetErxEntries(void);
+/* sceGsGetErxEntries and the ERX module table don't exist yet at 2.4 -- see
+ * libgraph.a's own member list (31 graph0NN.o, no entry/erxexport members). */
 
 #ifdef __cplusplus
 }

@@ -157,8 +157,9 @@ GRAPHOBJS = $(LIBDIR)/graph001.o \
             $(LIBDIR)/graph028.o \
             $(LIBDIR)/graph029.o \
             $(LIBDIR)/graph030.o \
-            $(LIBDIR)/graph031.o \
-            $(LIBDIR)/graph_erxexport.o $(LIBDIR)/libgraph_entry.o
+            $(LIBDIR)/graph031.o
+# SDK 2.4's libgraph.a has no ERX module support yet, same as libpc -- no
+# graph_erxexport.o/libgraph_entry.o (those arrive later, see sdk-3.0.3).
 
 PADOBJS   = $(LIBDIR)/libpad.o $(LIBDIR)/libpad_erxexport.o \
             $(LIBDIR)/libpad_entry.o
@@ -208,6 +209,7 @@ $(LIBDIR)/libdma.a: $(DMAOBJS)
 	$(AR) r $@ $(DMAOBJS)
 
 $(LIBDIR)/libgraph.a: $(GRAPHOBJS)
+	rm -f $@
 	$(AR) r $@ $(GRAPHOBJS)
 
 $(LIBDIR)/libpad.a: $(PADOBJS)

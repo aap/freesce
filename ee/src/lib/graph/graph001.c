@@ -1,7 +1,9 @@
 /*
  * libgraph - graph001.o
  *
- * Reverse engineered from scelibs/graph001.o.
+ * Reverse engineered from scelibs/graph001.o.  sceGsResetGraph/
+ * sceGsGetGParam themselves are byte-identical between 2.4 and 3.0.3 --
+ * the version string is the only difference at this vintage.
  */
 
 #include "libgraph_i.h"
@@ -14,7 +16,7 @@
 #if defined(__GNUC__) && __GNUC__ >= 4
 __attribute__((used))
 #endif
-static char __ps2_libinfo__[16] = "PsIIlibgraph3000";
+static char __ps2_libinfo__[16] = "PsIIlibgraph2500";
 
 /*
  * mode 0 resets the GS and reprograms the CRT.
