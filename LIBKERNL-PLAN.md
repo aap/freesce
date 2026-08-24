@@ -436,20 +436,59 @@ Per-member, is 2.4's reference object byte-identical to 3.0.3's (so
 whatever gets built for 2.4 also directly serves Milestone 3, no
 rework)?
 
+**CORRECTION (2026-08-24, session 2):** the "7 carry through unchanged"
+claim below was wrong for 5 of the 7 -- it was based on the member
+existing in both archives under the same name, not on an actual
+extracted-object content diff. Doing that diff (2.0's real reference
+from `/u/aap/lib/ps2/DTL-S12010` vs 2.4's from `/usr/local/sce_24`,
+`.text`/`.data`/`.rodata`/`.bss` sizes and bytes, not archive-level
+`cmp`) found only **2 of the 7 are genuinely free**:
+
+- `iopinfo.o` -- still the empty placeholder, 0-byte `.text`/`.data`/
+  `.bss` at both vintages, not built/archived at either (same "empty
+  members contribute nothing" convention libcdvd's Makefile comment
+  already documents). Zero work, confirmed.
+- `tlbtrap.o` -- FULLY identical at both vintages: same `.text` size
+  (0x35c), same relocation count (0x1c0 bytes), 0-byte `.data`/
+  `.rodata`, same `.bss` size. Already in `KERNLFUNCS` unchanged.
+  Zero work, confirmed.
+
+The other 5 all have real, sometimes substantial, content differences
+(sizes are `.text` 2.0->2.4, extracted-object): `cache.o` 620->636B,
+`intr.o` 824->560B (2.4 is *smaller*, not just different), `iopheap.o`
+608->1356B (more than double), `tlbfunc.o` 1352->1292B text but
+`.data` 120->1612B (over 13x -- likely a real new table, not
+register noise), and worst of all `eeloadfile.o` **6548->9600B with 6
+new public functions** (`sceSifLoadStartModule(Buffer)`,
+`sceSifStopModule`, `UnloadModule`, `SearchModuleBy{Name,Address}` --
+this file's own **older** 2026-08-21 note, in the "Member diff, 1.0 ->
+2.0" section below, already flagged this growth; the STATUS TABLE
+below just didn't cross-reference it when scoped). These 5 move to the
+diff-forward bucket, bringing it from 10 to 15 -- see the corrected
+list below.
+
 **Already-landed 2.0 members that carry through to 2.4 unchanged --
-zero new work, just confirm on the `sdk-2.4` branch (7):** `cache.o`,
-`intr.o`, `iopheap.o`, `eeloadfile.o`, `iopinfo.o` (still the empty
-placeholder), `tlbfunc.o`, `tlbtrap.o`.
+zero new work (2, corrected from 7 above):** `iopinfo.o`, `tlbtrap.o`.
 
 **New-at-2.4 members whose content is already 3.0.3-identical too --
-build once, serves both Milestone 2 and 3 (3):** `alarm.o`, `libosd.o`,
-`exit.o`.
+build once, serves both Milestone 2 and 3 (3, verified via
+extracted-object `.text`/`.data`/`.rodata` diff, not just archive
+presence):** `alarm.o` (5 fns: `setup`/`Copy`/`kCopy`/
+`GetEntryAddress`/`InitAlarm`), `libosd.o` (6 fns: the same four
+statics as `alarm.o` -- identical sizes, likely the same shared
+boilerplate compiled per-object -- plus `PatchIsNeeded`/
+`InitExecPS2`), `exit.o` (9 fns: `Copy`/`kCopy`/`setup`/`SetArg`/
+`TerminateLibrary` statics, plus `ExecPS2`/`LoadExecPS2`/`Exit`/
+`ExecOSD`). None have any 2.0 counterpart -- real from-scratch RE, just
+only one target to hit instead of two.
 
-**Already-landed 2.0 carryovers needing real diff-forward work (10):**
-`klib.o`, `glue.o`, `thread.o`, `deci2.o`, `tty.o`, `kprintf.o`,
-`sifcmd.o`, `sifrpc.o`, `filestub.o`, `iopreset.o` -- same treatment
-each already got for the 1.0-to-2.0 step, diffed one step further
-forward against the 2.4 reference instead.
+**Already-landed 2.0 carryovers needing real diff-forward work (15,
+corrected from 10 above):** `klib.o`, `glue.o`, `thread.o`, `deci2.o`,
+`tty.o`, `kprintf.o`, `sifcmd.o`, `sifrpc.o`, `filestub.o`,
+`iopreset.o`, plus `cache.o`, `intr.o`, `iopheap.o`, `tlbfunc.o`,
+`eeloadfile.o` (moved up from the wrongly-scoped "free" list above) --
+same treatment each already got for the 1.0-to-2.0 step, diffed one
+step further forward against the 2.4 reference instead.
 
 **New-at-2.4 members needing a from-scratch scoping pass (2):**
 `diei.o`, `initsys.o` -- no 2.0 equivalent, and their 2.4 content
