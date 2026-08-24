@@ -8,8 +8,8 @@ committed C in this directory (`DIntr.c`, `EIntr.c`, `AddIntcHandler.c`,
 etc.). Kept here as a reference for the syscall numbers and hardware
 algorithms below, not as a to-do list. This covers the 2.4/TOOL-era
 functional set only — it predates and is separate from the 1.0-first
-byte-parity reconstruction; for that track's current status see
-`../../../LIBKERNL-PLAN.md` and `../../../issues.txt`.
+byte-parity reconstruction; for that track's current status see the
+`docs` branch's LIBKERNL-PLAN.md and issues.txt.
 
 All facts below were extracted from the SDK's shipped libkernl.a
 (/usr/local/sce/ee/lib/libkernl.a, members in /tmp/klib/), reference
@@ -95,10 +95,10 @@ Two things worth knowing about the shape of it, both taken from SCE's
 - **There is no file system behind the newlib backend.** `open`, `stat`
   and `unlink` set `EIO` and fail; `close` and `lseek` return -1 without
   touching errno. Files come from the `sceOpen()` family (libdev's
-  contract, implemented in libkernl's `eestub.o`/`filestub.o` — see
-  `../../../LIBKERNL-PLAN.md`), which applications call directly (librw's
-  `ps2file.cpp` does exactly that). The backend exists so `malloc` and
-  `printf` work, nothing more.
+  contract, implemented in libkernl's `eestub.o`/`filestub.o` — see the
+  `docs` branch's LIBKERNL-PLAN.md), which applications call directly
+  (librw's `ps2file.cpp` does exactly that). The backend exists so
+  `malloc` and `printf` work, nothing more.
 - **stdio goes to the TTY**, not to a file: `write` takes fd 1 and 2,
   `read` takes fd 0, and the first of either calls `sceTtyInit()`. That
   is why `read`/`write`/`sceResetttyinit` are one object here and not

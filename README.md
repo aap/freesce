@@ -117,23 +117,29 @@ prologue parser warns on some stripped ELFs (cosmetic).
 
 ## Reconstructing a library
 
-REVERSING.md is the method: how to read the reference objects, the
-delay-slot rules that account for most of the mistakes made so far, the
-checklist for calling a library done — and the list of fixes still
-outstanding in libpad and libcdvd.  Read it before touching either of
-those or starting a new library.
+Trackers, findings logs, and RE methodology notes (REVERSING.md,
+LIBKERNL-PLAN.md, issues.txt, MISSING.md, ...) aren't specific to this
+branch's SDK vintage, so they live on the `docs` branch instead of
+here. Check it out alongside this branch with:
 
-MISSING.md covers the headers: what is verified against the SDK
-originals and the three deliberate differences.
+    git worktree add ../freesce-docs docs
+
+REVERSING.md there is the method: how to read the reference objects,
+the delay-slot rules that account for most of the mistakes made so
+far, the checklist for calling a library done. MISSING.md covers the
+headers: what is verified against the SDK originals and the three
+deliberate differences.
 
 ## Status
 
 Done: toolchain, crt (binary-matched to the SDK), libgraph, libdma,
 libpc, libvu0, libkernl (both flavours, functionally — enough to link
 newlib and the samples), SKY simulator integration, regression suite,
-CI packaging. A separate, ongoing effort is reconstructing libkernl for
-byte-exact parity against each SDK vintage starting from 1.0; see
-LIBKERNL-PLAN.md and issues.txt for that tracker's current state.
+CI packaging. A separate, ongoing effort is reconstructing every
+library for byte-exact parity against each SDK vintage, tracked as
+one branch per vintage (`sdk-1.0` — this branch, `sdk-2.0`, `sdk-2.4`,
+`sdk-3.0.3`); see LIBKERNL-PLAN.md and issues.txt on the `docs` branch
+for that tracker's current state.
 
 libpad and libcdvd (with SIF headers) are complete and verified: a
 2026-08-15 review against the reference objects found 13 behavioural
