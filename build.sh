@@ -58,13 +58,20 @@ SKIP_SIM=${SKIP_SIM:-}
 SKIP_IOP=${SKIP_IOP:-}
 SRC=${SRC:-$here/src}
 
-EE_GCC_REPO=${EE_GCC_REPO:-https://github.com/aap/ee-gcc.git}
+# Sources: ONE base URL for everything, so moving to a different org
+# or host is a single override (REPO_BASE=git.papnet.eu/ps2/... or a
+# local path prefix).  Defaults are aap's forks of the GirianSeed
+# upstreams.  The per-repo vars still accept full URLs or LOCAL PATHS
+# for offline builds.  A checkout already present under SRC/ is used
+# as-is -- fetch_sources only clones when it is missing.
+REPO_BASE=${REPO_BASE:-https://github.com/aap}
+EE_GCC_REPO=${EE_GCC_REPO:-$REPO_BASE/ee-gcc.git}
 EE_GCC_TOOLCHAIN_BRANCH=${EE_GCC_TOOLCHAIN_BRANCH:-2.9-ee-991111-01}
 EE_GCC_SKY_BRANCH=${EE_GCC_SKY_BRANCH:-2.9-sky-990430}
 EE_GCC_SKY_REPO=${EE_GCC_SKY_REPO:-$EE_GCC_REPO}
 EE_GCC_TOOLCHAIN_COMMIT=${EE_GCC_TOOLCHAIN_COMMIT:-}
 EE_GCC_SKY_COMMIT=${EE_GCC_SKY_COMMIT:-}
-IOP_GCC_REPO=${IOP_GCC_REPO:-https://github.com/aap/iop-gcc.git}
+IOP_GCC_REPO=${IOP_GCC_REPO:-$REPO_BASE/iop-gcc.git}
 IOP_GCC_BRANCH=${IOP_GCC_BRANCH:-gcc-2.8.1}
 IOP_GCC_COMMIT=${IOP_GCC_COMMIT:-}
 
@@ -84,15 +91,17 @@ have() { [ -e "$1" ]; }
 
 fetch_sources() {
 	mkdir -p "$SRC"
-	if [ ! -d "$SRC/toolchain/.git" ]; then
+	# -e, not -d: linked worktrees have .git as a FILE.  Anything
+	# present is used as-is -- no fetch, no URL needed.
+	if [ ! -e "$SRC/toolchain/.git" ]; then
 		git clone -q --branch "$EE_GCC_TOOLCHAIN_BRANCH" \
 			"$EE_GCC_REPO" "$SRC/toolchain"
 	fi
-	if [ ! -d "$SRC/sky/.git" ]; then
+	if [ ! -e "$SRC/sky/.git" ]; then
 		git clone -q --branch "$EE_GCC_SKY_BRANCH" \
 			"$EE_GCC_SKY_REPO" "$SRC/sky"
 	fi
-	if [ ! -d "$SRC/iop/.git" ]; then
+	if [ ! -e "$SRC/iop/.git" ]; then
 		git clone -q --branch "$IOP_GCC_BRANCH" \
 			"$IOP_GCC_REPO" "$SRC/iop"
 	fi

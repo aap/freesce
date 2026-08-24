@@ -92,7 +92,7 @@ check, not the parity build.
     objects (gcc 2.9 emits _GLOBAL_$I/_GLOBAL_$D functions but no
     .ctors entries) and link the resulting ctorreg.o after crtbegin.
     The full recipe is in ee/sample/sky/hello/Makefile and in
-    ee-gcc-sky430/tests/t5_crt/t5.sh.  For the simulator use
+    ~/src/ps2rev/eegcc/2.9-sky-990430/src/tests/t5_crt/t5.sh.  For the simulator use
     crt0_sky.o and -lkernl_sky instead of crt0.o/-lkernl.
 
 ## Debugging with ee-gdb

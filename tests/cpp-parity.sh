@@ -11,8 +11,8 @@
 #           install-layout issue, NOT a cpp bug: /usr/local/freesce/
 #           ee/include -> /u/aap/src/freesce/ee/include has no sibling
 #           /u/aap/src/freesce/ee/gcc (the toolchain's newlib).  Fix:
-#           give the target tree that sibling (symlink to the ee-gcc29
-#           tree) or install ee/include as a real directory.
+#           give the target tree that sibling (symlink to the toolchain
+#           build tree) or install ee/include as a real directory.
 #
 #   test 2: macro line-continuations before CRLF are not joined.  The
 #           2.9-era Linux cpp reads bytes verbatim and only treats

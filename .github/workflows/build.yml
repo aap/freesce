@@ -16,8 +16,8 @@ jobs:
     steps:
       - id: refs
         run: |
-          echo "toolchain_sha=$(git ls-remote https://github.com/GirianSeed/ee-gcc.git refs/heads/2.9-ee-991111-01 | cut -f1)" >> "$GITHUB_OUTPUT"
-          echo "sky_sha=$(git ls-remote https://github.com/GirianSeed/ee-gcc.git refs/heads/2.9-sky-990430 | cut -f1)" >> "$GITHUB_OUTPUT"
+          echo "toolchain_sha=$(git ls-remote https://github.com/aap/ee-gcc.git refs/heads/2.9-ee-991111-01 | cut -f1)" >> "$GITHUB_OUTPUT"
+          echo "sky_sha=$(git ls-remote https://github.com/aap/ee-gcc.git refs/heads/2.9-sky-990430 | cut -f1)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: resolve

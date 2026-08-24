@@ -9,7 +9,7 @@ import os, re, subprocess, sys, tempfile
 from difflib import SequenceMatcher
 
 CC = os.environ.get("KERNL_CC", "/u/aap/lib/ps2/EB-S8220/sce/ee/gcc/bin/ee-gcc")
-OBJDUMP = "/u/aap/src/ee-gcc29/bin/ee-objdump"
+OBJDUMP = "/usr/local/freesce/ee/gcc/bin/ee-objdump"
 CFLAGS = ["-O2", "-G0", "-mno-abicalls"]
 
 def symtable(f):

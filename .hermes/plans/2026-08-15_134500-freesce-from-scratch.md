@@ -6,7 +6,18 @@
 that produces a complete, self-contained /usr/local/freesce with NO symlinks
 into dev trees, then a separate target to build and test the freesce libs.
 
-**Current state:** /usr/local/freesce works but is a patchwork:
+**Current state (updated 2026-08-16):** /usr/local/freesce is now
+SELF-CONTAINED — every file is a real copy.  The old patchwork is gone:
+ee/gcc/{bin,ee,lib} (were symlinks into /u/aap/src/ee-gcc29) and
+ee/{include,sample} (were symlinks into the repo) are real dirs, and
+the 34 newlib header symlinks under
+ee/gcc/lib/gcc-lib/ee/2.9-ee-991111-01/include/ that pointed at
+/usr/local/sce now point at the prefix itself (RELATIVE targets, so
+the tree stays relocatable).  The one deliberate link is
+ee/gcc/src -> the local ee-gcc checkout (the compiler repo, separate;
+see inventory A).  IOP was always real files; the only links are the
+14 in-prefix iop-* convenience names in iop/gcc/bin.
+Original state as first surveyed (kept for reference):
 - ee/gcc/{bin,lib,ee} -> /u/aap/src/ee-gcc29 (built toolchain tree in home)
 - ee/include -> /u/aap/src/freesce/include, ee/sample -> /u/aap/src/freesce/sample
 - bin/sky -> ee-run (the only intentional alias)
@@ -23,6 +34,20 @@ into dev trees, then a separate target to build and test the freesce libs.
 | ee-gcc/ee-as/ee-ld/... (gcc 2.9 + binutils 2.9.1, target `ee`) | configure + make + install | ee/gcc/bin/, ee/gcc/lib/ |
 | libgcc.a + specs (gcc-lib/ee/2.9-ee-991111-01/) | same install | ee/gcc/lib/gcc-lib/ee/ |
 | newlib (Sony r5900 + sysmec ports): libc.a libm.a libg.a + headers + ldscripts | make all-target-newlib + install | ee/gcc/ee/{include,lib}/ |
+
+SCE's own toolchain build structure (HowToInstall_e.txt in
+/usr/local/sce/ee_gcc_030926_patch_01/, 2026-08-16): the source tree
+lives at `$SCE/ee/gcc/src` (gcc/, gas/, ld/, gdb/ inside), patched in
+place, then rebuilt out-of-tree: `cd $SCE/ee/gcc; mkdir build; cd
+build; ../config.sh; make all; make install; cd gdb; make
+install-gdbtk; make install-info`.  config.sh is the 3.2-era configure
+wrapper; the 2.9 era used the unified Cygnus tree's own top-level
+`configure` instead (what build.sh runs in $SRC/toolchain/build).
+Recreating the structure: `/usr/local/freesce/ee/gcc/src` is a
+SYMLINK to the local ee-gcc checkout (/u/aap/src/freesce/src/toolchain)
+until the public repo exists — the compiler tree stays a SEPARATE
+repo (github.com/aap/ee-gcc, build.sh's EE_GCC_REPO default); only the
+installed binaries are part of the freesce prefix.
 
 Host flags (already proven): CC="gcc -std=gnu89 -fcommon -Wno-*...",
 configure --host/--build=i686-pc-linux-gnu --disable-nls --disable-gdbtk.
@@ -51,6 +76,14 @@ configure --host/--build=i686-pc-linux-gnu --disable-nls --disable-gdbtk.
 | sample/ | copy | ee/sample/ |
 
 ### D. IOP toolchain (repo: GirianSeed/iop-gcc, branch gcc-2.8.1)
+
+Layout deviation from SCE, DELIBERATE (tidy beats faithful, aap
+2026-08-16): SCE had no iop/bin — its IOP module tools lived in the
+top-level /usr/local/sce/bin.  freesce keeps them in iop/bin/
+(ioplibgen/ioplibld/iopfixup/iopcdtorsgen/iop-path-setup/ioplibdump/
+bin2elf) and the compiler in iop/gcc/bin/.  If anything ever expects
+the odd /usr/local/sce/bin-style path, add symlink shims then, not
+the other way round.
 
 | artifact | build step | lands in |
 |---|---|---|
@@ -87,6 +120,42 @@ makeinfo failure -> manual xgcc install.
   run.
 
 ---
+
+## Repo + versioning strategy (2026-08-16, aap + hermes)
+
+Three repos: **ee-gcc**, **iop-gcc**, **freesce** (the SDK side).  NO
+submodules, ever -- .gitmodules would bake compiler URLs into the
+freesce repo, and the org/host decision is deliberately deferred.
+
+- **ee-gcc**: one branch per SCE version line.  Now: `2.9-ee-991111-01`
+  (the reconstructed Cygnus 2.9 tree) and `2.9-sky-990430` (sim + gdb).
+  Future: `3.2-ee-030926`/`040921` when the DWARF reconstruction lands,
+  `2.9-ee-990721` if the EB-S8220 source tree gets one.  OUR host/build
+  fixes commit ON their version branch -- they are that version's build
+  support, not a separate version.  Tags optional for release points;
+  CI pins commit SHAs via the *_COMMIT env vars.
+- **iop-gcc**: one line, branch `gcc-2.8.1` (= iop-990806).  The three
+  host-fix commits (574808f obstack, 30891a1 exec bits, b8b3b54
+  .gitignore) are PUSHED to the aap/iop-gcc fork (2026-08-16).
+- **Local checkouts (2026-08-16)**: the forks live at ~/src/{ee-gcc,
+  iop-gcc} (origin = git@github.com:aap/*).  Branch worktrees:
+  ~/src/ee-gcc991111 (2.9-ee-991111-01), ~/src/ee-gcc-sky430
+  (2.9-sky-990430), ~/src/iop-gcc281 (gcc-2.8.1).  freesce's
+  src/{toolchain,sky,iop} and the prefix's ee/gcc/src + iop/gcc/src
+  are symlinks to them.
+- **freesce**: main, SDK side only.  build.sh consumes
+  repo+branch+commit: defaults derive from ONE `REPO_BASE`
+  (https://github.com/aap for now -- the ps2-org / self-host decision
+  is a single-line change) with per-repo env overrides accepting local
+  paths; checkouts under SRC/ (toolchain, sky, iop) are used as-is and
+  never fetched.
+- **Remotes/URLs**: nothing is baked into history.  When we push,
+  `git remote set-url` + push -- or add our repo as origin and keep the
+  current upstreams (GirianSeed iop-gcc origin, the ee-gcc bundle) as
+  `upstream`.  aap's call; nothing to prepare now.
+- **Binary reference versions** (sce_24's 2.9/2.95/2.96/3.2 binaries,
+  the 3.2-ee-040921 install) stay OUTSIDE the repos -- reference
+  artifacts, reverse targets, never build sources.
 
 ## 2. PROPOSED PROCEDURE
 

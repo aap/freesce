@@ -3,7 +3,7 @@
 Minimal EE program built entirely with the free SDK
 (/usr/local/freesce) and run on the SKY simulator -- the early 1998
 Emotion Engine emulator (R5900 CPU, VU0/VU1, VIF/GIF/DMA, GS register
-map), sources at /u/aap/othersrc/ee-gcc-sky430.
+map), sources at ~/src/ps2rev/eegcc/2.9-sky-990430/src.
 
 ## Build and run
 
@@ -61,5 +61,5 @@ works end to end: crt0 -> main -> exit -> atexit handlers -> .fini.
   debugging).
 
 More substantial sim programs live in the sim's own test tree:
-/u/aap/othersrc/ee-gcc-sky430/tests/ (VCALLMS/VU0 round trips, MEM
+/u/aap/src/ps2rev/eegcc/2.9-sky-990430/src/tests/ (VCALLMS/VU0 round trips, MEM
 macros, toolchain chain, and t5_crt/ the full crt bring-up).
