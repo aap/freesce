@@ -1,5 +1,6 @@
 /*
- * libpc - reverse engineered from scelibs/libpc.o ("PsIIlibpc   3000").
+ * libpc - reverse engineered from scelibs/libpc.o ("PsIIlibpc   2500", the
+ * 2.4-vintage reference at /usr/local/sce_24/ee/lib/libpc.a).
  *
  * Both functions are single inline assembly blocks in the original: di, eret,
  * mtps/mtpc and mtc0 to ErrorEPC have no C spelling, and the or/xor idiom
@@ -24,7 +25,7 @@
 #if defined(__GNUC__) && __GNUC__ >= 4
 __attribute__((used))
 #endif
-static char __ps2_libinfo__[16] = "PsIIlibpc   3000";
+static char __ps2_libinfo__[16] = "PsIIlibpc   2500";
 
 /*
  * PCR0/PCR1 are only writable with Status.ERL set, so this raises the error
@@ -32,8 +33,12 @@ static char __ps2_libinfo__[16] = "PsIIlibpc   3000";
  * ErrorEPC = ra -- which returns straight to the caller, skipping the
  * compiler's own epilogue below.
  *
- * Interrupts are disabled first if they were enabled, and the EIE state is
- * folded back into Status before the counters are touched.
+ * Unlike 3.0.3, this vintage doesn't check whether interrupts were already
+ * disabled first -- it always runs the di/verify loop once -- and it doesn't
+ * save/restore the caller's EIE bit either: the OR at the end unconditionally
+ * sets EIE, so scePcStart leaves interrupts enabled on return even if the
+ * caller had them disabled beforehand.  3.0.3 fixes both (see 3.0.3's
+ * libpc.c, kept as-is on that branch).
  */
 void
 scePcStart(int control, int counter0, int counter1)
@@ -41,26 +46,21 @@ scePcStart(int control, int counter0, int counter1)
 	__asm__ __volatile__ (
 	"	.set	push			\n"
 	"	.set	noreorder		\n"
-	"	mfc0	$3, $12			\n"	/* v1 = Status        */
-	"	lui	$2, 0x1			\n"
-	"	and	$3, $3, $2		\n"	/* v1 = Status & EIE  */
-	"	beqz	$3, 2f			\n"	/* already disabled?  */
-	"	 lui	$7, 0x1			\n"
+	"	lui	$3, 0x1			\n"	/* v1 = EIE mask      */
 	"	nop				\n"
 	"1:	di				\n"
 	"	sync.p				\n"
 	"	mfc0	$2, $12			\n"
-	"	and	$2, $2, $7		\n"
-	"	nop				\n"
-	"	nop				\n"
+	"	and	$2, $2, $3		\n"	/* v0 = Status & EIE  */
 	"	nop				\n"
 	"	bnez	$2, 1b			\n"	/* until EIE is clear */
 	"	 nop				\n"
-	"2:	mfc0	$2, $12			\n"
+	"	mfc0	$2, $12			\n"
 	"	sync.p				\n"
 	"	ori	$2, $2, 0x6		\n"	/* set ERL and EXL    */
 	"	xori	$2, $2, 0x2		\n"	/* clear EXL, keep ERL*/
-	"	or	$2, $2, $3		\n"	/* restore saved EIE  */
+	"	lui	$3, 0x1			\n"
+	"	or	$2, $2, $3		\n"	/* unconditionally set EIE */
 	"	mtc0	$2, $12			\n"
 	"	sync.p				\n"
 	"	mtps	$4, 0			\n"	/* PCCR = control     */

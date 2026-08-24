@@ -163,8 +163,9 @@ GRAPHOBJS = $(LIBDIR)/graph001.o \
 PADOBJS   = $(LIBDIR)/libpad.o $(LIBDIR)/libpad_erxexport.o \
             $(LIBDIR)/libpad_entry.o
 
-PCOBJS    = $(LIBDIR)/libpc.o $(LIBDIR)/libpc_defence.o \
-            $(LIBDIR)/libpc_erxexport.o $(LIBDIR)/libpc_entry.o
+# SDK 2.4's libpc.a has no ERX module support yet -- one flat libpc.o member,
+# no defence.o/entry.o/erxexport.o (those arrive later, see sdk-3.0.3).
+PCOBJS    = $(LIBDIR)/libpc.o
 
 # libcdvd mirrors the original archive's one-function-per-object layout
 # (cdvd000.o = the SIF/state machine, cdvd0NN.o = one or two API functions
@@ -213,6 +214,7 @@ $(LIBDIR)/libpad.a: $(PADOBJS)
 	$(AR) r $@ $(PADOBJS)
 
 $(LIBDIR)/libpc.a: $(PCOBJS)
+	rm -f $@
 	$(AR) r $@ $(PCOBJS)
 
 $(LIBDIR)/libcdvd.a: $(CDVDOBJS)

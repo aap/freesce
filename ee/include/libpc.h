@@ -75,7 +75,8 @@ extern "C" {
 
 void scePcStart(int control, int counter0, int counter1);
 void scePcStop(void);
-void *scePcGetErxEntries(void);
+/* scePcGetErxEntries and the ERX module table don't exist yet at 2.4 -- see
+ * libpc.a's own member list (one flat libpc.o, no entry/erxexport members). */
 
 #ifdef __cplusplus
 }
