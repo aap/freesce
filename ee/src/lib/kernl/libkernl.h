@@ -25,6 +25,8 @@ int InitMainThread(unsigned gp, void *stack, int stack_size,
 int InitHeap(void *end, int size);
 void _InitSys(void);
 void _freesce_EnableInt(void);
+void InitAlarm(void);
+void InitExecPS2(void);
 
 /*
  * Syscall wrappers.
