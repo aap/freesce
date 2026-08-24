@@ -424,6 +424,43 @@ Then     Milestone 2: 2.4 diff-forward (22 members; 10 already 3.0.3-
          identical).  Milestone 3: 3.0.3 delta (timer, timeralarm, erx,
          kprintf2, gp, converterr, iopnotify, thread additions).
 
+## STATUS TABLE — SDK 2.4 / Milestone 2 (scoped 2026-08-24)
+
+Scoped from the reference archives directly (`/usr/local/sce_24/ee/lib/libkernl.a`,
+22 members, vs 2.0's 17 and 3.0.3's 30) as part of setting up the
+`sdk-2.4` branch/worktree (`~/src/freesce_24`) -- no member work has
+landed yet, this is scoping only. 5 members are new at 2.4 with no 2.0
+counterpart: `alarm.o`, `diei.o`, `exit.o`, `initsys.o`, `libosd.o`.
+
+Per-member, is 2.4's reference object byte-identical to 3.0.3's (so
+whatever gets built for 2.4 also directly serves Milestone 3, no
+rework)?
+
+**Already-landed 2.0 members that carry through to 2.4 unchanged --
+zero new work, just confirm on the `sdk-2.4` branch (7):** `cache.o`,
+`intr.o`, `iopheap.o`, `eeloadfile.o`, `iopinfo.o` (still the empty
+placeholder), `tlbfunc.o`, `tlbtrap.o`.
+
+**New-at-2.4 members whose content is already 3.0.3-identical too --
+build once, serves both Milestone 2 and 3 (3):** `alarm.o`, `libosd.o`,
+`exit.o`.
+
+**Already-landed 2.0 carryovers needing real diff-forward work (10):**
+`klib.o`, `glue.o`, `thread.o`, `deci2.o`, `tty.o`, `kprintf.o`,
+`sifcmd.o`, `sifrpc.o`, `filestub.o`, `iopreset.o` -- same treatment
+each already got for the 1.0-to-2.0 step, diffed one step further
+forward against the 2.4 reference instead.
+
+**New-at-2.4 members needing a from-scratch scoping pass (2):**
+`diei.o`, `initsys.o` -- no 2.0 equivalent, and their 2.4 content
+differs from 3.0.3's, so a 3.0.3-identical build isn't a shortcut here
+the way it is for alarm/libosd/exit.
+
+`padstub.o` stays absent, same as at 2.0 (no counterpart exists at any
+later vintage). See `../freesce-docs`-adjacent `SDK24-PLAN.md` for how
+this fits alongside the graph/dma/pc/pad/cdvd/vu0 side of the same
+sdk-2.4 convergence effort.
+
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
 - SCE's 1.0 C is GOTO-heavy.  sceLseek needed three out-of-line bodies

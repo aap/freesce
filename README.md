@@ -20,7 +20,7 @@ git worktree add ../freesce-docs docs
 |---|---|---|---|---|
 | `sdk-1.0` | done | not started (currently 3.0.3-shaped, needs backport) | doesn't exist at 1.0 | not started |
 | `sdk-2.0` | done | not started (ditto) | deferred (2.0 ships a structurally different monolithic `eecdvd.o`) | not started |
-| `sdk-2.4` | not started (Milestone 2, roadmapped) | not started (small delta from 3.0.3 — most members hash-identical) | not started | not started |
+| `sdk-2.4` | Milestone 2 scoped, not started (22 members, 10 free) | scoped: libgraph 3/31 real (rest free), libpc fully diffed (tiny), libdma/libpad need real work | scoped: needs its own pass first (51 members, real growth to 3.0.3) | scoped: fresh build needed, no free ride from 2.0 |
 | `sdk-3.0.3` | Milestone 2+3 still owed | done | done | not started |
 
 **Current priority (2026-08-24): `sdk-2.4`.** The goal is one branch
@@ -31,17 +31,20 @@ starting points one hop away from 2.4. `sdk-2.4` branches directly off
 `sdk-3.0.3`'s tip rather than off `sdk-2.0`, since finishing `sdk-2.0`
 first isn't on the critical path to it. `sdk-1.0` and a standalone
 finished `sdk-2.0` are real goals but lower priority — later work, not
-blocking.
+blocking. Dedicated worktree: `~/src/freesce_24`.
 
-See `LIBKERNL-PLAN.md`'s Milestone 2/3 sections for libkernl's part of
-this; the graph/dma/pc/pad/cdvd backport work isn't tracked yet
-because it hasn't started (see `../freesce` — main repo — commit
-history around 2026-08-24 for how the vintage mapping was discovered).
+See `SDK24-PLAN.md` for the full convergence plan (per-library status,
+work order, methodology gotcha found while scoping it) and
+`LIBKERNL-PLAN.md`'s new "STATUS TABLE — SDK 2.4 / Milestone 2"
+section for libkernl's exact 22-member breakdown.
 
 ## What's here
 
 - `LIBKERNL-PLAN.md` — the libkernl reconstruction tracker: per-member
   status, work order, detailed RESULTS writeups.
+- `SDK24-PLAN.md` — the sdk-2.4 convergence plan covering the other
+  five libraries (libgraph/dma/pc/pad/cdvd/vu0): per-library status,
+  work order.
 - `issues.txt` / `SKY-ISSUES.md` — findings logs (freesce-as-SDK bugs, and
   SKY-simulator-vs-hardware deviations), same `S#`/`#` numbering scheme.
 - `REVERSING.md` — the accumulated RE method: idioms, traps, the rules that
