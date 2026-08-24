@@ -45,56 +45,131 @@ pass of this same scoping work and produced a wrong "libvu0's 2.0 and
 *size*, 14578B, but genuinely different content from byte 277 on) --
 corrected below.
 
+## Progress and corrections (2026-08-24, session 2)
+
+Landed on `sdk-2.4`: `libpc` (66792d4) and `libgraph`'s `graph001`/
+`graph002` (baabee2). Two corrections to this file's original scoping,
+found while landing those, that change the estimate for everything
+still below:
+
+**Finding: the ERX dynamic-module table doesn't exist at 2.4 for ANY of
+these libraries, not just libpad.** Confirmed via `ar t` against
+`/usr/local/sce_24/ee/lib/*.a`: `libpc.a`, `libgraph.a`, `libdma.a`,
+`libpad.a`, `libcdvd.a` **all** ship without their `*_entry.o`/
+`erxexport.o` pair at 2.4 -- 3.0.3 is where the whole ERX
+relocatable-module feature was added, across the board, not a
+per-library thing. (`libdma.a` is the one exception with structure at
+2.4: it already has `defence.o` there, just not `libdma_entry.o`/
+`erxexport.o`.) Every remaining library in this plan needs the same
+treatment libpc/libgraph just got: drop the two ERX source files,
+trim the archive's `OBJS` list, add `rm -f $@` before the `$(AR) r`
+(stale members don't get removed by `ar r` alone -- see
+[[freesce-re-method]]), and comment out the corresponding
+`*GetErxEntries` header prototype. libpad's "arriving late... for
+libpad specifically" framing below was wrong to single it out; it's
+the same across-the-board gap.
+
+**Finding: "N members need work" undersold how much work per member.**
+`scePcStart`'s real diff wasn't just "add the early-exit branch + a
+`sync.p`" -- 2.4 also never saves/restores the caller's EIE bit (the
+final OR force-*sets* it unconditionally instead of restoring what was
+saved), a real behavioural bug/feature difference beyond the branch
+shape. And `graph018.o`'s `sceGsExecStoreImage` (~400 instructions)
+is NOT a small delta: compiled against the real SDK-2.4 `ee-gcc`
+(2.96-ee-001003-1 -- it runs natively here, no VM needed, see
+[[ps2-re-objdump-works-on-host]] for how) its register allocation and
+stack frame diverge from the current 3.0.3-derived source from the
+very first instruction. Treat it as a from-scratch reconstruction,
+same difficulty class as `libkernl`'s remaining 12, not a quick diff.
+`graph001`/`graph002` themselves needed zero source change beyond
+`graph001`'s version string -- their `.text` is 100% identical between
+2.4 and 3.0.3, carried forward unchanged (same "old objects ride along
+across releases" pattern already known from kprintf.o's 991111-vs-
+990721 finding).
+
+**Tooling, useful for every library below:** the real SDK-vintage
+`ee-gcc` binaries (2.4's own 2.96-ee-001003-1, 3.0.3's own
+3.2-ee-040921, plus the already-known 990721/991111 2.9-family ones)
+all run natively on this host now -- see
+[[ps2-re-objdump-works-on-host]] for the `-B<scratchdir>` fix needed
+for the missing plain `as`/`ld`. But reach for a member's *own*
+archive's vintage compiler only for content that actually differs
+between vintages (confirm with extracted-object diff first) -- for an
+unchanged carryover, the already-established ~2.9-era parity compiler
+this project uses elsewhere remains the right tool; the real 2.96
+compiler does NOT reproduce graph001/graph002's reference bytes
+either, because those two carry forward from an even older
+compilation.
+
 ## Per-library status
 
-### libgraph -- small, already fully scoped
+### libgraph -- 2 of 3 landed, 1 re-scoped up
 
 31 members total. Comparing the 3.0.3 content already in the tree
 against the 2.4 reference object-by-object: **28 of 31 members are
 already byte-identical to 2.4** (`graph003`, `graph008`, `graph012`,
 `graph015`, `graph017`, `graph019`, `graph029-031`, and everything not
-listed as differing below) -- nothing to do. Only **3 need real work**:
-`graph001.o`, `graph002.o`, `graph018.o` (all three differ across
-2.0/2.4/3.0.3 pairwise, confirmed via extracted-object md5sum, not
-archive-level `cmp`). Cheapest real target in this whole plan.
+listed as differing below) -- nothing to do. Only **3 differ**:
+`graph001.o`, `graph002.o`, `graph018.o` (confirmed via extracted-object
+md5sum, not archive-level `cmp`). **DONE (baabee2):** `graph001`
+(version-string-only fix, `.text` already identical) and `graph002`
+(zero change needed, already identical -- the differing md5sum was
+gcc's internal static-name counter, not real content). **Still open:**
+`graph018.o`'s `sceGsExecStoreImage`, re-scoped up to a real
+~400-instruction reconstruction -- see the correction above. ERX module
+(`graph_erxexport.o`/`libgraph_entry.o`) dropped for the whole library,
+also landed.
 
-### libpc -- tiny, already diffed down to the instruction level
+### libpc -- DONE (66792d4)
 
-2 functions, 1 member (`libpc.o`). Confirmed genuinely different
-between 2.4 and 3.0.3 (not just ar-timestamp noise) via
-`objdump -d` diff:
+2 functions, 1 member (`libpc.o`). Landed:
 
-- `scePcStart` (2.4, 0x44 bytes -> 3.0.3, 0x48 bytes): 3.0.3 adds a
-  real early-exit check (`beqz v1,3c`) that skips straight past the
-  `di`/spin-wait when the status bit is already set -- 2.4 always
-  spins through the wait at least once. Also gains a `sync.p` right
-  before the final `eret`, matching the verified-disable-bracket
-  pattern already used elsewhere in the tree (cache.c, tty.c, glue.c).
-  Both are real behavioural changes, not register-allocation residue.
+- `scePcStart`: 3.0.3 adds a real early-exit check (`beqz v1,3c`) that
+  skips straight past the `di`/spin-wait when the status bit is already
+  set -- 2.4 always spins through the wait at least once -- AND never
+  saves/restores the caller's EIE bit at all, where 3.0.3 does (2.4's
+  final OR unconditionally force-*sets* EIE instead of restoring the
+  saved value, a real behavioural difference the original scoping pass
+  missed). Also gains a `sync.p` right before the final `eret`.
 - `scePcStop`: identical logic, just relocated (its offset shifts by
-  exactly `scePcStart`'s size delta, 0x10 bytes).
+  exactly `scePcStart`'s size delta, 0x10 bytes) -- no source change.
 
-Effectively pre-scoped down to "add the early-exit branch + the
-`sync.p`" -- close to ready to implement directly.
+Verified byte-exact by compiling through the local ps2dev toolchain
+and diffing instruction bytes against the extracted 2.4 reference
+(pure hand-written asm, so any compiler reproduces it -- see
+[[freesce-re-method]]). ERX module (`libpc_defence.o` stays --
+`scePcGetCounter0/1` are genuinely inline either way -- but
+`libpc_erxexport.o`/`libpc_entry.o` go) dropped too.
 
-### libdma -- real diff, not yet broken down further
+### libdma -- real diff, not yet broken down further; ERX drop is free
 
 43 functions, 2 members (`libdma.o`, `libdma_defence.o` -- currently
 `.o`-identical in name only; `libdma_erxexport.o`/`libdma_entry.o`
-round out the archive). Confirmed the whole-object content differs
+round out the 3.0.3 archive but don't exist at 2.4, confirmed via
+`ar t` -- same ERX-module gap as every other library here, see the
+finding above). Confirmed `libdma.o`'s whole-object content differs
 between 2.4 and 3.0.3 (real disassembly diff, not archive noise), same
-function set (no adds/drops). Needs the standard `memberdiff.py`-driven
-member scoping pass before landing -- not attempted yet.
+function set (no adds/drops). `defence.o` already exists at 2.4 (unlike
+libpad's, see below) so it isn't part of this gap -- diff it
+separately. The ERX-module drop itself (same treatment as libpc/
+libgraph: trim `DMAOBJS`, `rm -f` before `ar r`, comment out the header
+prototype) is a free few minutes; the real 43-function body diff needs
+the standard `memberdiff.py`-driven member scoping pass -- not
+attempted yet.
 
-### libpad -- small, one real structural change identified
+### libpad -- small; the "structural change" IS the ERX-module gap
 
 SDK 1.0 has no `libpad.a` at all. 2.0 and 2.4 both ship a single flat
-`libpad.o` member. **3.0.3 splits it into three members**: `libpad.o`,
-`libpad_entry.o`, `erxexport.o` -- the same entry/erxexport split every
-other library here already has, arriving late for libpad specifically.
-Backporting to 2.4 means re-merging entry/erxexport concerns back into
-one flat object, matching 2.4's real shape -- plus whatever function-
-body differences the merge doesn't already explain (not yet diffed).
+`libpad.o` member (confirmed via `ar t`: no `libpad_entry.o`/
+`erxexport.o` at 2.4 either). **3.0.3 splits it into three members**:
+`libpad.o`, `libpad_entry.o`, `erxexport.o` -- this is the same
+across-the-board ERX-module addition every other library here has, not
+a libpad-specific split (correcting this file's original framing).
+Backporting to 2.4 means the same treatment libpc/libgraph just got:
+drop `libpad_entry.o`/`erxexport.o` from `PADOBJS`, `rm -f` before
+`ar r`, comment out `scePadGetErxEntries` (or whatever it's actually
+named -- not yet checked) in the header -- plus whatever `libpad.o`
+function-body differences remain once that's done (not yet diffed).
 
 ### libcdvd -- needs its own scoping pass, real growth 2.4->3.0.3
 
@@ -129,21 +204,33 @@ art anywhere in the tree to start from.
 Roughly cheapest/highest-signal first, independent tasks so any of
 these can be picked up standalone:
 
-1. **libpc** -- 2 functions, already diffed to the instruction level above.
-2. **libgraph** -- 3 of 31 members (`graph001`, `graph002`, `graph018`).
+1. ~~**libpc**~~ -- DONE (66792d4): `scePcStart` backported (see the
+   EIE-restore correction above), ERX module dropped.
+2. ~~**libgraph, the easy two**~~ -- DONE (baabee2): `graph001`
+   (version string only), `graph002` (no change needed), ERX module
+   dropped for the whole library.
+2b. **libgraph's `graph018`** -- re-scoped up: a real ~400-instruction
+   reconstruction (`sceGsExecStoreImage`), not a quick diff. Bump it
+   below libpad/libdma in priority, or treat as its own task sized like
+   one of the libkernl Milestone 2 members.
 3. **libkernl's free wins** -- confirm the 7 already-landed members that
    carry through unchanged, then build the 3 new members that are
    already 3.0.3-identical (`alarm.o`, `libosd.o`, `exit.o`) once --
    see `LIBKERNL-PLAN.md`'s Milestone 2 table.
-4. **libpad** -- one structural merge (undo the entry/erxexport split)
-   plus whatever body diff remains.
-5. **libdma** -- needs a real `memberdiff.py` pass first, 43 functions
-   across 2 members.
+4. **libpad** -- drop the ERX module (same treatment as libpc/libgraph,
+   see the finding above -- this was previously framed as a
+   libpad-specific "undo the split", it isn't) plus whatever body diff
+   remains once that's done (not yet diffed).
+5. **libdma** -- ERX module drop is a free five minutes (only
+   `libdma_entry.o`/`erxexport.o` go; `defence.o` stays, it already
+   exists at 2.4); the real 43-function `libdma.o`/`defence.o` body
+   diff still needs a `memberdiff.py` pass first, not attempted yet.
 6. **libkernl's remaining 12** -- the bulk of Milestone 2, same
    difficulty class as the 1.0-to-2.0 carryovers.
 7. **libvu0** -- fresh build, 42 functions, no prior art to start from.
 8. **libcdvd** -- fresh scoping pass first (51 members, real growth to
-   3.0.3, the open cdvd051-069 question above), then reconstruction.
+   3.0.3, the open cdvd051-069 question above, plus the same ERX-module
+   drop as everything else), then reconstruction.
 
 ## Working directories
 
