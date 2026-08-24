@@ -101,7 +101,9 @@ int scePadInitGun(int mode);
 int scePadEndGun(void);
 int* scePadSetDmaCallback(int (*func)(int));
 int scePadSetFlushRate(int rate );
-void *scePadGetErxEntries(void);
+/* scePadGetErxEntries and the ERX module table don't exist yet at 2.4 -- see
+ * libpad.a's own member list (one flat libpad.o, no entry/erxexport
+ * members). */
 
 #ifdef __cplusplus
 }

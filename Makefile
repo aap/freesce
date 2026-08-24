@@ -124,8 +124,10 @@ headers: ee/include/eeregs.h
 ee/include/eeregs.h: regs/ee.regs regs/ee.preamble tools/genregs.py
 	python3 tools/genregs.py regs/ee.regs regs/ee.preamble > $@
 
-DMAOBJS   = $(LIBDIR)/libdma.o $(LIBDIR)/libdma_defence.o \
-            $(LIBDIR)/libdma_erxexport.o $(LIBDIR)/libdma_entry.o
+# SDK 2.4's libdma.a has no ERX module support yet (same gap as libpc/
+# libgraph) -- defence.o already exists at 2.4 though, so it stays; no
+# libdma_erxexport.o/libdma_entry.o (those arrive later, see sdk-3.0.3).
+DMAOBJS   = $(LIBDIR)/libdma.o $(LIBDIR)/libdma_defence.o
 
 GRAPHOBJS = $(LIBDIR)/graph001.o \
             $(LIBDIR)/graph002.o \
@@ -161,8 +163,10 @@ GRAPHOBJS = $(LIBDIR)/graph001.o \
 # SDK 2.4's libgraph.a has no ERX module support yet, same as libpc -- no
 # graph_erxexport.o/libgraph_entry.o (those arrive later, see sdk-3.0.3).
 
-PADOBJS   = $(LIBDIR)/libpad.o $(LIBDIR)/libpad_erxexport.o \
-            $(LIBDIR)/libpad_entry.o
+# SDK 2.4's libpad.a has no ERX module support yet, same gap as libpc/
+# libgraph/libdma -- one flat libpad.o member, no libpad_entry.o/
+# erxexport.o (those arrive later, see sdk-3.0.3).
+PADOBJS   = $(LIBDIR)/libpad.o
 
 # SDK 2.4's libpc.a has no ERX module support yet -- one flat libpc.o member,
 # no defence.o/entry.o/erxexport.o (those arrive later, see sdk-3.0.3).
@@ -202,10 +206,14 @@ CDVDOBJS = $(LIBDIR)/cdvd000.o \
            $(LIBDIR)/cdvd046.o \
            $(LIBDIR)/cdvd047.o \
            $(LIBDIR)/cdvd048.o \
-           $(LIBDIR)/libcdvd_erxexport.o $(LIBDIR)/libcdvd_entry.o \
            $(LIBDIR)/rdychk.o
+# SDK 2.4's libcdvd.a has no ERX module support yet either -- no
+# libcdvd_erxexport.o/libcdvd_entry.o (those arrive later, see sdk-3.0.3).
+# The real member-count growth (51 at 2.4 vs 73 at 3.0.3) still needs its
+# own scoping pass; this is just the ERX-module part of that gap.
 
 $(LIBDIR)/libdma.a: $(DMAOBJS)
+	rm -f $@
 	$(AR) r $@ $(DMAOBJS)
 
 $(LIBDIR)/libgraph.a: $(GRAPHOBJS)
@@ -213,6 +221,7 @@ $(LIBDIR)/libgraph.a: $(GRAPHOBJS)
 	$(AR) r $@ $(GRAPHOBJS)
 
 $(LIBDIR)/libpad.a: $(PADOBJS)
+	rm -f $@
 	$(AR) r $@ $(PADOBJS)
 
 $(LIBDIR)/libpc.a: $(PCOBJS)
@@ -220,6 +229,7 @@ $(LIBDIR)/libpc.a: $(PCOBJS)
 	$(AR) r $@ $(PCOBJS)
 
 $(LIBDIR)/libcdvd.a: $(CDVDOBJS)
+	rm -f $@
 	$(AR) r $@ $(CDVDOBJS)
 
 VU0OBJS   = $(LIBDIR)/libvu0.o $(LIBDIR)/libvu0_erxexport.o \

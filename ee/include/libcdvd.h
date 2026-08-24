@@ -274,7 +274,10 @@ int sceCdPowerOff(int *stat);
 uint32_t sceCdSetEEReadMode(uint32_t mode);
 int sceCdReadDvdDualInfo(int *on_dual, uint32_t *layer1_start);
 
-void *sceCdGetErxEntries(void);
+/* sceCdGetErxEntries and the ERX module table don't exist yet at 2.4 -- see
+ * libcdvd.a's own member list (no libcdvd_entry.o/erxexport.o).  This is
+ * only the ERX-module part of libcdvd's real growth between 2.4 and 3.0.3
+ * (51 vs 73 members); the rest still needs its own scoping pass. */
 int sceCdDriveCheckForErxLoading(int *rdy, uint32_t *dtype);
 
 int sceCdReadCDDA(uint32_t lbn, uint32_t sectors, void *buf, sceCdRMode *mode);

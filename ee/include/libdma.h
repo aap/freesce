@@ -72,7 +72,9 @@ int sceDmaSync(sceDmaChan *d, int mode, int timeout);
 int sceDmaWatch(sceDmaChan *d, void *addr, int mode, int timeout);
 uint32_t sceDmaPause(sceDmaChan *d);
 int sceDmaRestart(sceDmaChan *d, uint32_t chcr);
-void *sceDmaGetErxEntries(void);
+/* sceDmaGetErxEntries and the ERX module table don't exist yet at 2.4 -- see
+ * libdma.a's own member list (libdma.o + libdma_defence.o, no entry/
+ * erxexport members). */
 
 #ifdef __cplusplus
 }
