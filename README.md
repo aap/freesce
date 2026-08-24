@@ -14,6 +14,30 @@ open at once is a second worktree:
 git worktree add ../freesce-docs docs
 ```
 
+## Branches
+
+| branch | libkernl | libgraph/dma/pc/pad | libcdvd | libvu0 |
+|---|---|---|---|---|
+| `sdk-1.0` | done | not started (currently 3.0.3-shaped, needs backport) | doesn't exist at 1.0 | not started |
+| `sdk-2.0` | done | not started (ditto) | deferred (2.0 ships a structurally different monolithic `eecdvd.o`) | not started |
+| `sdk-2.4` | not started (Milestone 2, roadmapped) | not started (small delta from 3.0.3 — most members hash-identical) | not started | not started |
+| `sdk-3.0.3` | Milestone 2+3 still owed | done | done | not started |
+
+**Current priority (2026-08-24): `sdk-2.4`.** The goal is one branch
+that's a fairly complete, working SDK vintage against freesce's own
+compiler — meet in the middle by evolving libkernl forward from 2.0
+and the other libraries backward from 3.0.3, both already-done
+starting points one hop away from 2.4. `sdk-2.4` branches directly off
+`sdk-3.0.3`'s tip rather than off `sdk-2.0`, since finishing `sdk-2.0`
+first isn't on the critical path to it. `sdk-1.0` and a standalone
+finished `sdk-2.0` are real goals but lower priority — later work, not
+blocking.
+
+See `LIBKERNL-PLAN.md`'s Milestone 2/3 sections for libkernl's part of
+this; the graph/dma/pc/pad/cdvd backport work isn't tracked yet
+because it hasn't started (see `../freesce` — main repo — commit
+history around 2026-08-24 for how the vintage mapping was discovered).
+
 ## What's here
 
 - `LIBKERNL-PLAN.md` — the libkernl reconstruction tracker: per-member
