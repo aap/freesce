@@ -209,28 +209,29 @@ these can be picked up standalone:
 2. ~~**libgraph, the easy two**~~ -- DONE (baabee2): `graph001`
    (version string only), `graph002` (no change needed), ERX module
    dropped for the whole library.
-2b. **libgraph's `graph018`** -- re-scoped up: a real ~400-instruction
-   reconstruction (`sceGsExecStoreImage`), not a quick diff. Bump it
-   below libpad/libdma in priority, or treat as its own task sized like
-   one of the libkernl Milestone 2 members.
-3. **libkernl's free wins** -- confirm the 7 already-landed members that
-   carry through unchanged, then build the 3 new members that are
-   already 3.0.3-identical (`alarm.o`, `libosd.o`, `exit.o`) once --
-   see `LIBKERNL-PLAN.md`'s Milestone 2 table.
-4. **libpad** -- drop the ERX module (same treatment as libpc/libgraph,
-   see the finding above -- this was previously framed as a
-   libpad-specific "undo the split", it isn't) plus whatever body diff
-   remains once that's done (not yet diffed).
-5. **libdma** -- ERX module drop is a free five minutes (only
-   `libdma_entry.o`/`erxexport.o` go; `defence.o` stays, it already
-   exists at 2.4); the real 43-function `libdma.o`/`defence.o` body
-   diff still needs a `memberdiff.py` pass first, not attempted yet.
-6. **libkernl's remaining 12** -- the bulk of Milestone 2, same
+3. ~~**libkernl's free wins**~~ -- mostly DONE, with a correction:
+   the "7 carryovers" claim was wrong (only `iopinfo.o`/`tlbtrap.o`
+   were actually free, confirmed by real extracted-object diff; the
+   other 5 moved to the diff-forward bucket). `alarm.o`/`libosd.o`
+   landed (89eb25e), both EXACT except one accepted loop-residual
+   apiece. `exit.o` did NOT land -- it depends on `klib.o` gaining 5
+   new raw syscalls first, see `LIBKERNL-PLAN.md`'s "third correction".
+~~4.~~ **libdma/libpad ERX drop** -- DONE (27ecd22), alongside libcdvd's.
+5. **libpad's body diff** -- whatever remains once its ERX drop
+   (already done) is accounted for; not yet diffed.
+6. **libdma's body diff** -- the real 43-function `libdma.o`/
+   `defence.o` diff; needs a `memberdiff.py` pass first, not attempted.
+7. **libkernl's remaining 17** -- 15 diff-forward carryovers (corrected
+   count) plus `diei.o`/`initsys.o` (from-scratch) plus `exit.o` (now
+   coupled to `klib.o`, see above) -- the bulk of Milestone 2, same
    difficulty class as the 1.0-to-2.0 carryovers.
-7. **libvu0** -- fresh build, 42 functions, no prior art to start from.
-8. **libcdvd** -- fresh scoping pass first (51 members, real growth to
-   3.0.3, the open cdvd051-069 question above, plus the same ERX-module
-   drop as everything else), then reconstruction.
+8. **libgraph's `graph018`** -- re-scoped up: a real ~400-instruction
+   reconstruction (`sceGsExecStoreImage`), not a quick diff. Sized like
+   one of the libkernl Milestone 2 members above.
+9. **libvu0** -- fresh build, 42 functions, no prior art to start from.
+10. **libcdvd** -- fresh scoping pass first (51 members, real growth to
+    3.0.3, the open cdvd051-069 question above -- the ERX-module part
+    of the gap is already done, see item 4), then reconstruction.
 
 ## Working directories
 

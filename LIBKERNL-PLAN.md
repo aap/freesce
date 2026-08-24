@@ -490,6 +490,40 @@ corrected from 10 above):** `klib.o`, `glue.o`, `thread.o`, `deci2.o`,
 same treatment each already got for the 1.0-to-2.0 step, diffed one
 step further forward against the 2.4 reference instead.
 
+## Progress and a third correction (2026-08-24, session 2 continued)
+
+Landed on `sdk-2.4`: `alarm.o` (`InitAlarm`) and `libosd.o`
+(`InitExecPS2`), commit 89eb25e. Both matched the "build once,
+3.0.3-identical" claim above -- confirmed via `scripts/memberdiff.py`
+against the real 2.4 reference: `.data` and all four shared syscall-
+trampoline helpers (`setup`/`Copy`/`kCopy`/`GetEntryAddress`, byte-
+identical between the two objects too) landed EXACT; the two public
+entry points each have one accepted residual (a loop the reference
+counts up and both available compilers count down regardless of for/
+do-while spelling -- same class as eeloadfile.c's already-documented
+finding, not a new lever).
+
+**Correction: `exit.o` isn't a third independent "build once" win --
+it depends on `klib.o`'s own diff-forward work.** `exit.o`'s
+`SetArg`/`TerminateLibrary` tail-call five raw syscalls
+(`_Exit`/`_LoadExecPS2`/`_ExecPS2`/`_ExecOSD`/`_InitTLB`) that the
+2.4 reference's own `klib.o` already carries (confirmed: `ar p
+libkernl.a klib.o | objdump -t` lists all five as real 4-instruction
+global functions) -- but our current `klib.c` doesn't have them yet;
+it still has the pre-move public `Exit`/`LoadExecPS2`/`ExecPS2`/
+`ExecOSD` at the same syscall numbers (`_Exit`=4, `_LoadExecPS2`=6,
+`_ExecPS2`=7 per this file's own API-NOTES.md cross-reference;
+`_ExecOSD` likely 123, same slot the current public `ExecOSD` already
+uses; `_InitTLB`'s number not yet found). Landing `exit.o` for real
+means: add the five underscore-prefixed raw syscalls to `klib.c`,
+remove/rename its four now-relocated public versions, and find (or
+add) `_kExecArg`, a new external data symbol `SetArg` reads that
+nothing in the tree defines yet. Do this as part of `klib.o`'s own
+already-scoped diff-forward pass (bucket above), not as a standalone
+task -- the SetArg/TerminateLibrary/public-wrapper C logic itself
+*is* independently tractable (traced in full from the object, not
+attempted here) once klib.c has somewhere to call into.
+
 **New-at-2.4 members needing a from-scratch scoping pass (2):**
 `diei.o`, `initsys.o` -- no 2.0 equivalent, and their 2.4 content
 differs from 3.0.3's, so a 3.0.3-identical build isn't a shortcut here
