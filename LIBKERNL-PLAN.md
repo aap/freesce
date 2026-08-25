@@ -575,7 +575,24 @@ write-back-before-send step does one combined
 of skipping the second call entirely when sendbuf==recvbuf. Most
 changed functions land EXACT or within the already-documented
 while-loop-rotation residual. Not landed: sceSifExecRequest's DMA-send
-tail still has a real, not-yet-traced retry-looking gap. `iopheap.o`
+tail still has a real, not-yet-traced retry-looking gap. `filestub.o`
+LANDED PARTIALLY (55dc9a2): by far the largest member in this bucket,
+12 -> 39 functions -- see "Progress, 2026-08-25: filestub.o's
+semaphore layer + _sceCallCode (partial)" below for the full writeup.
+`.data` section fully EXACT (156B); the new semaphore layer
+(_fs_iob_semid/_fs_fsq_semid/_fs_semid), the shared _sceCallCode RPC
+dispatcher and the five thin wrappers it backs, new_iob/get_iob (_iob
+grown 16->32), and sceFsInit's new interrupt-handler-registration +
+double-buffer-handoff logic are all reversed and landed. Still open:
+_sceFs_Rcv_Intr (900B)/_sceFs_Poff_Intr (44B) are empty placeholder
+bodies only, scePowerOffHandler is unwritten, sceOpen/Close/Lseek/
+Read/Write/Ioctl are still their unmigrated 2.0 bodies, and 15 more
+brand-new functions (sceMkdir/sceFormat/sceAddDrv/sceDopen/sceDclose/
+sceDread/sceGetstat/sceChstat/sceRename/sceSync/sceMount/sceLseek64/
+sceDevctl/sceSymlink/sceReadlink/sceIoctl2) are entirely unwritten.
+This is a multi-session member; treat it as its own standalone task
+going forward rather than bundled with the other, much smaller,
+diff-forward members in this bucket. `iopheap.o`
 LANDED (9f95c54): real API growth, 4 functions -> 11. sceSifInitIopHeap/
 sceSifAllocIopHeap byte-identical to 2.0, untouched. sceSifFreeIopHeap's
 logic moves into new, more general sceSifFreeSysMemory (fno 2, same as
@@ -942,6 +959,139 @@ sibcall gap already documented for kprintf.o's `serialPutchar` probe
 in [[freesce-re-method]] -- so kept the safer, unambiguously-correct
 `if(flag) EIntr(); return _FS_INTC_VB_ON;` shape instead of committing
 to an unverified behavioral rewrite. Full `make all` builds clean.
+
+## Progress, 2026-08-25: filestub.o's semaphore layer + _sceCallCode (partial)
+
+Sixth new-content member this session, and by a wide margin the
+biggest: 12 -> 39 functions, ~1750 -> ~3500 `.text` instructions.
+Where every other Milestone 2 member so far has been "swap di/ei for
+DIntr/EIntr" plus a handful of new thin functions, filestub.o adds
+several whole new subsystems at once: a semaphore layer, a generic
+"path + fno" RPC dispatcher shared by many of the new functions, a
+double-buffered async I/O completion scheme, and a power-off handler.
+Scoped it as its own task rather than trying to finish it in one pass
+-- landed the foundational pieces, documented the rest.
+
+**New compiler-flag finding, likely to recur on other large 2.4
+members:** the real 2.4 compiler (2.96-ee-001003-1) sibcalls (`j
+callee` instead of `jal callee`/`jr $ra`) *any* `return f(x);`-shaped
+function at `-O2` by default -- confirmed with a two-line isolated
+test, independent of `-mno-abicalls`. But several of filestub.o's
+real thin wrappers (`sceRemove`/`sceRmdir`/`sceDelDrv`/`sceChdir`/
+`sceUmount`, all `return _sceCallCode(x, fno);`) do NOT sibcall in the
+reference object -- a plain call+return. Building with
+`-fno-optimize-sibling-calls` added to memberdiff.py's extra args
+makes the wrappers match; without it they all false-diff as
+"ONLY IN OURS"-shaped garbage (0.57 ratio, totally different
+instruction count) even though the actual dispatch logic is correct.
+Contrast: `iopheap.o`'s `sceSifFreeIopHeap` (landed earlier this
+session) genuinely *is* a sibcall in the reference, at the same `-O2`
+with the same flags, no override needed -- so this isn't "the 2.4
+compiler never sibcalls," it's file-specific, and worth checking for
+on any future member with trivial one-line dispatch wrappers.
+
+**New .data-placement finding:** with this same 2.4 compiler, a
+`static`/global with *no* initializer lands in `.bss` (or COMMON, for
+a non-static global) even when the real reference has it in `.data`.
+An explicit initializer -- even `= 0` -- is what forces `.data`
+placement (confirmed with a 4-line isolated test: `static int a;` ->
+`.bss`, `static int b = 0;` -> `.data`). Four of filestub.o's new
+statics (`_sceFs_q`, `ee_retbuf_sel`, `_fs_rcv_bufdbl`, `_fswildcard`)
+needed `= 0` added purely for this reason, not because their true
+reset value is otherwise significant.
+
+Confirmed via extracted-object diff + `scripts/memberdiff.py`
+(`KERNL_CC=<2.96-ee-001003-1> -fno-optimize-sibling-calls`) against
+the real 2.4 filestub.o:
+
+- **Semaphore layer, new:** `_sceFsIobSemaMK` lazily creates
+  `_fs_iob_semid`/`_fs_fsq_semid` (one `CreateSema` call each, but the
+  SAME `SemaParam` struct on the stack is reused for both without
+  re-initializing between calls -- confirmed from the object, not
+  assumed); `_sceFsSemInit`/`_sceFsWaitS`/`_sceFsSigSema` do the same
+  lazy-create-then-Wait/Signal shape for the single general-purpose
+  `_fs_semid` mutex. All maxCount=1/initCount=1 (plain mutex shape).
+  Logic and `.data` offsets (0x8c/0x90/0x94, recovered from the
+  object's own retained local symbol table -- SCE's real names, not
+  guessed) confirmed correct; `.data` section is now fully EXACT
+  (156B, up from 16B, once `_sceFs_q`/`ee_retbuf_sel`/`_fs_rcv_bufdbl`/
+  `_fswildcard` were added ahead of the existing statics to get the
+  offsets to line up). Instruction-level register scheduling on these
+  four functions (frame size 48B ours vs 64B ref, where `sd $ra`
+  lands relative to the guard branch) is a residual -- tried an
+  explicit temp variable for `CreateSema`'s return value, no change;
+  accepted after the usual two honest attempts, same policy as
+  `_lf_version`'s residual in eeloadfile.o.
+- **`_sceCallCode`, new:** the shared "path + fno" RPC helper backing
+  five of the new thin wrappers. Confirmed via the object: request
+  buffer is `[0..3]`=a fresh per-call completion semaphore id
+  (maxCount=1/initCount=0, starts locked), `[4..7]`=pointer to a local
+  reply word on this function's own stack, `[8..11]`=4 (the reply
+  size), `[12...]`=NUL-terminated path (cap 1023B+NUL, same
+  truncation shape sceOpen's path copy already had at 2.0). Wraps the
+  call in the `_fs_semid` mutex but releases it right after the RPC
+  call returns -- *before* waiting on the per-call completion
+  semaphore -- so other `_sceCallCode` callers aren't blocked on this
+  one's IOP round trip. Polls the reply buffer's first word
+  (uncached, `0x20000000 | addr` -- same idiom `fs_read_intr` already
+  used at 2.0) before deciding whether to actually `WaitSema`.
+  `sceRemove`(fno 6)/`sceRmdir`(8)/`sceDelDrv`(16)/`sceChdir`(18)/
+  `sceUmount`(21) all confirmed functionally exact once
+  `-fno-optimize-sibling-calls` is applied -- the only remaining diffs
+  are the known `jal`-target address-0 relocation-mislabeling false
+  positive ([[freesce-re-method]]) and, on `sceUmount` alone, a
+  missing trailing pad `nop` that's purely an artifact of it currently
+  being the last function in the file (will self-resolve once more
+  functions are appended after it).
+- **`new_iob`/`get_iob`:** the 2.0 `di; sync.p` / `ei` bracket is
+  replaced by `WaitSema`/`SignalSema(_fs_iob_semid)` -- same migration
+  *shape* as the DIntr/EIntr swaps landed elsewhere in libkernl this
+  session, just semaphore-based instead of interrupt-based. `_iob`
+  itself grew 16 -> 32 entries, confirmed via the object's `.bss`
+  spacing (exactly 512B before `_cd`, `struct Iob` still 16B). Logic
+  and the `_iob` base offset (0x1540, matches once `_rcv_data_rpc`/
+  `_rcv_data_cmd` were sized and placed ahead of it) confirmed
+  correct; not yet instruction-exact.
+- **`sceFsInit`:** registers two brand-new SIF cmd handlers,
+  `_sceFs_Rcv_Intr` (fno 0x80000011) and `_sceFs_Poff_Intr` (fno
+  0x80000013), under a `DIntr()`/`EIntr()` bracket -- the familiar
+  mechanical-gating pattern, `en = DIntr(); ...; if (en) EIntr();`.
+  The fno=0xff version-handshake RPC (2.0: no payload) grows an 8-byte
+  payload: a function-local static 2-word struct (SCE's own name,
+  recovered from the object's retained symbol table as
+  `rcv_adr.30` -- the `.NNN` suffix is GCC's disambiguation for a
+  function-scope static, confirming it's local to `sceFsInit` itself,
+  not file-scope) holding the addresses of both halves of the new
+  2176B `_rcv_data_cmd` double-buffer (1088B each). The RPC reply's
+  second word (whether the IOP wants double buffering) lands in the
+  new `_fs_rcv_bufdbl`; its first word (the version, same 4 bytes 2.0
+  compared) lands in `_fsversion` via an uncached read instead of
+  2.0's `memcpy`. High-level logic reversed and believed correct
+  (115/124 instructions match in shape); not yet byte-exact -- a real
+  register-allocation delta (48-byte-larger frame in the reference),
+  not just scheduling, and partly blocked on `_sceFs_Rcv_Intr`/
+  `_sceFs_Poff_Intr` not being real functions yet (their addresses are
+  taken here but they're empty placeholder bodies for now).
+
+**Left deliberately unstarted, not guessed at:** `_sceFs_Rcv_Intr`
+(900B -- the real interrupt-driven async read/write completion
+handler, replacing `fs_read_intr`) and `_sceFs_Poff_Intr` (44B) got
+empty placeholder bodies purely so the tree keeps linking;
+`scePowerOffHandler` (already declared in sifdev.h) is entirely
+unwritten; `sceOpen`/`sceClose`/`sceLseek`/`sceRead`/`sceWrite`/
+`sceIoctl` are still verbatim 2.0 bodies, still using the 2.0-only
+`_rcv_data`/`_intr_data` buffers (kept at the end of the statics block
+specifically for them) rather than the new semaphore/double-buffer
+scheme `sceFsInit` above now sets up; 15 more brand-new functions
+(`sceMkdir`, `sceFormat`, `sceAddDrv`, `sceDopen`, `sceDclose`,
+`sceDread`, `sceGetstat`, `sceChstat`, `sceRename`, `sceSync`,
+`sceMount`, `sceLseek64`, `sceDevctl`, `sceSymlink`, `sceReadlink`,
+`sceIoctl2`) are entirely unwritten, though all already have real
+signatures in `sifdev.h`. `.rodata` (109B) and the remaining `.bss`
+tail are consequently still unresolved. Both the shipping 990721
+compiler and the 2.4 compiler build the file clean (only the expected
+"used but never defined" would-be warnings, silenced by the
+placeholder bodies).
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
