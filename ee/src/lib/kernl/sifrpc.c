@@ -94,6 +94,38 @@
  *
  * Reconstructed from SCE's 1.0 sifrpc.o (DTL-S12000), then rebuilt at
  * 2.0's shape (DTL-S12010, this session).
+ *
+ * 2.4 diff-forward (landed, mostly): 10 of 22 functions changed,
+ * confirmed via extracted-object diff against the real 2.4 sifrpc.o.
+ * Most are the same DIntr()/EIntr() swap already established for
+ * cache.o/intr.o/glue.o/sifcmd.o/kprintf.o (sceSifInitRpc,
+ * sceSifSetRpcQueue, sceSifRegisterRpc, sceSifRemoveRpc,
+ * sceSifRemoveRpcQueue, sceSifGetNextRequest, sceSifExecRequest's
+ * critical section). Two real bug fixes, not just interrupt-handling
+ * refactors, confirmed the same way:
+ *
+ * (1) sceSifGetOtherData/sceSifBindRpc/sceSifCallRpc: every failure
+ *     path that runs AFTER _sceRpcGetPacket() already succeeded now
+ *     calls _sceRpcFreePacket() before returning (and DeleteSema() too,
+ *     on the sceSifSendCmd-fails-after-CreateSema-succeeds path) --
+ *     2.0 leaked the allocated packet (and, on that one path, the
+ *     semaphore) on every one of these error returns.
+ * (2) sceSifCallRpc's write-back-before-send step: when sendbuf and
+ *     recvbuf are the same buffer, 2.4 does one combined
+ *     sceSifWriteBackDCache(sendbuf, ssize < rsize ? ssize : rsize)
+ *     call instead of 2.0's plain "skip the second call entirely,
+ *     rely on the first" -- confirmed via the reference's slt+movz
+ *     min() idiom, no size boilerplate lever found to reproduce
+ *     literally as anything but a ?: expression.
+ *
+ * Not landed: sceSifExecRequest's DMA-send tail (after the critical-
+ * section swap already applied) still shows a real, not-yet-traced
+ * gap around a retry-looking check against sceSifSetDma's result --
+ * left as-is rather than guess. _sceRpcGetPacket/_sceRpcFreePacket/
+ * _sceRpcGetFPacket/_sceRpcGetFPacket2/_request_end/_search_svdata/
+ * _request_bind/_request_call/_request_rdata/sceSifExitRpc/
+ * sceSifCheckStatRpc/sceSifRpcLoop are all unchanged carryovers,
+ * confirmed via extracted-object diff.
  */
 #include "libkernl.h"
 #include "eekernel.h"
@@ -284,23 +316,19 @@ _sceRpcGetFPacket2(_RpcData *rd, int idx)
 void
 sceSifInitRpc(uint32_t mode)
 {
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	if (_sceSifInitCheck) {
-		__asm__ volatile("ei" ::: "memory");
+		EIntr();
 		return;
 	}
 	_sceSifInitCheck = 1;
 
 	sceSifInitCmd();
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	_data_table.pid = 1;
 	_data_table.pkttab = UNCACHED(_packet_buffer);
@@ -318,7 +346,7 @@ sceSifInitRpc(uint32_t mode)
 	sceSifAddCmdHandler(SIF_CMDC_RPC_CALL, _request_call, &_data_table);
 	sceSifAddCmdHandler(SIF_CMDC_RPC_RDATA, _request_rdata, &_data_table);
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 
 	/* 2.0: a proper IOP-side latch (SIF_SYSREG_RPCINIT) short-circuits
 	 * the whole announce+wait below when the IOP's RPC layer is
@@ -517,14 +545,21 @@ sceSifBindRpc(sceSifClientData *cd, uint32_t sid, uint32_t mode)
 		sp.maxCount = 1;
 		sp.initCount = 0;
 		cd->rpcd.sema_id = CreateSema(&sp);
-		if (cd->rpcd.sema_id < 0)
+		if (cd->rpcd.sema_id < 0) {
+			_sceRpcFreePacket(bind);
 			return -3;
-		if (!sceSifSendCmd(SIF_CMDC_RPC_BIND, bind, RPC_PACKET_SIZE, 0, 0, 0))
+		}
+		if (!sceSifSendCmd(SIF_CMDC_RPC_BIND, bind, RPC_PACKET_SIZE, 0, 0, 0)) {
+			_sceRpcFreePacket(bind);
+			DeleteSema(cd->rpcd.sema_id);
 			return -2;
+		}
 	} else {
 		cd->rpcd.sema_id = -1;
-		if (!sceSifSendCmd(SIF_CMDC_RPC_BIND, bind, RPC_PACKET_SIZE, 0, 0, 0))
+		if (!sceSifSendCmd(SIF_CMDC_RPC_BIND, bind, RPC_PACKET_SIZE, 0, 0, 0)) {
+			_sceRpcFreePacket(bind);
 			return -2;
+		}
 		return 0;
 	}
 
@@ -556,14 +591,21 @@ sceSifGetOtherData(sceSifReceiveData *rd, void *src, void *dest, int size, uint3
 		sp.maxCount = 1;
 		sp.initCount = 0;
 		rd->rpcd.sema_id = CreateSema(&sp);
-		if (rd->rpcd.sema_id < 0)
+		if (rd->rpcd.sema_id < 0) {
+			_sceRpcFreePacket(other);
 			return -3;
-		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0))
+		}
+		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0)) {
+			_sceRpcFreePacket(other);
+			DeleteSema(rd->rpcd.sema_id);
 			return -2;
+		}
 	} else {
 		rd->rpcd.sema_id = -1;
-		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0))
+		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0)) {
+			_sceRpcFreePacket(other);
 			return -2;
+		}
 		return 0;
 	}
 
@@ -597,17 +639,23 @@ sceSifCallRpc(sceSifClientData *cd, uint32_t rpc_number, uint32_t mode,
 	call->sd = cd->serve;
 
 	if (!(mode & SIF_RPCM_NOWBDC)) {
-		if (ssize > 0)
-			sceSifWriteBackDCache(sendbuf, ssize);
-		if (rsize > 0 && sendbuf != recvbuf)
-			sceSifWriteBackDCache(recvbuf, rsize);
+		if (sendbuf == recvbuf) {
+			sceSifWriteBackDCache(sendbuf, ssize < rsize ? ssize : rsize);
+		} else {
+			if (ssize > 0)
+				sceSifWriteBackDCache(sendbuf, ssize);
+			if (rsize > 0)
+				sceSifWriteBackDCache(recvbuf, rsize);
+		}
 	}
 
 	if (mode & SIF_RPCM_NOWAIT) {
 		call->rmode = end_function ? 1 : 0;
 		cd->rpcd.sema_id = -1;
-		if (!sceSifSendCmd(SIF_CMDC_RPC_CALL, call, RPC_PACKET_SIZE, sendbuf, cd->buff, ssize))
+		if (!sceSifSendCmd(SIF_CMDC_RPC_CALL, call, RPC_PACKET_SIZE, sendbuf, cd->buff, ssize)) {
+			_sceRpcFreePacket(call);
 			return -2;
+		}
 		return 0;
 	}
 
@@ -617,12 +665,17 @@ sceSifCallRpc(sceSifClientData *cd, uint32_t rpc_number, uint32_t mode,
 		sp.maxCount = 1;
 		sp.initCount = 0;
 		cd->rpcd.sema_id = CreateSema(&sp);
-		if (cd->rpcd.sema_id < 0)
+		if (cd->rpcd.sema_id < 0) {
+			_sceRpcFreePacket(call);
 			return -3;
+		}
 	}
 	call->rmode = 1;
-	if (!sceSifSendCmd(SIF_CMDC_RPC_CALL, call, RPC_PACKET_SIZE, sendbuf, cd->buff, ssize))
+	if (!sceSifSendCmd(SIF_CMDC_RPC_CALL, call, RPC_PACKET_SIZE, sendbuf, cd->buff, ssize)) {
+		_sceRpcFreePacket(call);
+		DeleteSema(cd->rpcd.sema_id);
 		return -2;
+	}
 
 	WaitSema(cd->rpcd.sema_id);
 	DeleteSema(cd->rpcd.sema_id);
@@ -649,9 +702,7 @@ sceSifSetRpcQueue(sceSifQueueData *qd, int tid)
 {
 	sceSifQueueData *queue;
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	qd->key = tid;
 	qd->active = 0;
@@ -669,7 +720,7 @@ sceSifSetRpcQueue(sceSifQueueData *qd, int tid)
 		queue->next = qd;
 	}
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 }
 
 void
@@ -678,9 +729,7 @@ sceSifRegisterRpc(sceSifServeData *sd, uint32_t sid, sceSifRpcFunc func,
 {
 	sceSifServeData *server;
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	sd->next = 0;
 	sd->link = 0;
@@ -700,7 +749,7 @@ sceSifRegisterRpc(sceSifServeData *sd, uint32_t sid, sceSifRpcFunc func,
 		qd->link = sd;
 	}
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 }
 
 /* NEW at 2.0 -- absent from 1.0's symbol table entirely.  A plain
@@ -712,9 +761,7 @@ sceSifRemoveRpc(sceSifServeData *sd, sceSifQueueData *qd)
 {
 	sceSifServeData *server;
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	server = qd->link;
 	if (server == sd) {
@@ -729,7 +776,7 @@ sceSifRemoveRpc(sceSifServeData *sd, sceSifQueueData *qd)
 		}
 	}
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 	return server;
 }
 
@@ -740,9 +787,7 @@ sceSifRemoveRpcQueue(sceSifQueueData *qd)
 {
 	sceSifQueueData *queue;
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	queue = _data_table.actq;
 	if (queue == qd) {
@@ -757,7 +802,7 @@ sceSifRemoveRpcQueue(sceSifQueueData *qd)
 		}
 	}
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 	return queue;
 }
 
@@ -766,9 +811,7 @@ sceSifGetNextRequest(sceSifQueueData *qd)
 {
 	sceSifServeData *sd;
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	sd = qd->start;
 	if (!sd) {
@@ -778,7 +821,7 @@ sceSifGetNextRequest(sceSifQueueData *qd)
 		qd->start = sd->next;
 	}
 
-	__asm__ __volatile__("ei");
+	EIntr();
 
 	return sd;
 }
@@ -812,16 +855,14 @@ sceSifExecRequest(sceSifServeData *sd)
 	 * _request_call and the "2.0 changes" note at the top of this
 	 * file -- before being overwritten below with the real DMA/send
 	 * id. */
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	if (sd->rid & PACKET_F_CTAB)
 		rend = _sceRpcGetFPacket2(&_data_table, (int)(sd->rid >> 16));
 	else
 		rend = _sceRpcGetFPacket(&_data_table);
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 
 	rend->cd = sd->client;
 	rend->cid = SIF_CMDC_RPC_CALL;
