@@ -548,7 +548,14 @@ its success path already had (fixing SCE's own 2.0-era inconsistency),
 putnum/get_mem_info gone. 13/16 exact. iopreset.c's sceSifSyncIop then
 landed for real too (now calls sceResetttyinit, EXACT) -- iopreset.o
 is now 2/4 exact, up from 1/4. See "Progress, 2026-08-25: glue.o's new
-sceResetttyinit" below for the full writeup.
+sceResetttyinit" below for the full writeup. `sifcmd.o` LANDED
+(c62adf3): sceSifInitCmd's inlined di/sync.p loop and its
+"already-initialized" branch's `ei` both become DIntr()/EIntr() calls
+(with a duplicated inline epilogue + genuine EIntr tail call replacing
+2.0's shared-epilogue jump); _sceSifCmdIntrHdlr's entry `ei` also
+becomes EIntr() (its trailing `sync;ei` stays raw, unconverted, SCE's
+own inconsistency). The other 14 functions are byte-identical to 2.0.
+7/16 exact, matching the file's own 2.0 baseline exactly.
 
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
