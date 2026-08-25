@@ -23,6 +23,15 @@
  *
  * Reversed from DTL-S12010 libkernl.a(cache.o); built with
  * 2.9-ee-990721 (make kernl-check).
+ *
+ * 2.4 diff-forward (landed): SyncDCache/InvalidDCache's inlined
+ * `di\n\tsync.p`-spin-loop and bare `ei` are replaced by calls to the
+ * already-existing DIntr()/EIntr() (same swap as intr.o's four
+ * wrappers) -- confirmed via extracted-object diff against the real
+ * 2.4 cache.o (.text +16B, 2 new external relocations, exactly the two
+ * new `jal`s). The `flag = _fs_eie(); if (flag) ...` gate itself is
+ * untouched. `_sceSDC`/`_sceIDC`/`iSyncDCache`/`iInvalidDCache` are
+ * unchanged (identical sizes at both vintages, confirmed).
  */
 #include "libkernl.h"
 #include "eekernel.h"
@@ -132,14 +141,11 @@ SyncDCache(void *start, void *end)
 	unsigned int flag;
 
 	flag = _fs_eie();
-	if (flag) {
-		do {
-			__asm__ volatile("di\n\tsync.p" ::: "memory");
-		} while (_fs_eie());
-	}
+	if (flag)
+		DIntr();
 	_sceSDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
 	if (flag)
-		__asm__ volatile("ei" ::: "memory");
+		EIntr();
 }
 
 void
@@ -154,14 +160,11 @@ InvalidDCache(void *start, void *end)
 	unsigned int flag;
 
 	flag = _fs_eie();
-	if (flag) {
-		do {
-			__asm__ volatile("di\n\tsync.p" ::: "memory");
-		} while (_fs_eie());
-	}
+	if (flag)
+		DIntr();
 	_sceIDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
 	if (flag)
-		__asm__ volatile("ei" ::: "memory");
+		EIntr();
 }
 
 void
