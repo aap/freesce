@@ -43,126 +43,60 @@
  * on to 2.4 content below -- same accepted state as iopheap.c/
  * eeloadfile.c/iopreset.c).
  *
- * 2.4 diff-forward (IN PROGRESS, large member, landed partial): 12
- * functions -> 39, ~1750 -> ~3500 .text instructions, several whole
- * new subsystems.  Verified against the real 2.4 filestub.o via
- * memberdiff.py + KERNL_CC=<2.96-ee-001003-1> -fno-optimize-sibling-
- * calls (this compiler sibcalls simple "return f(x);" wrappers by
- * default at -O2, which the real object's small dispatch wrappers do
- * NOT do -- the flag makes memberdiff builds match; without it every
+ * 2.4 diff-forward (IN PROGRESS, large member): 12 functions -> 39,
+ * ~1750 -> ~3500 .text instructions, several whole new subsystems.
+ * Verified against the real 2.4 filestub.o via memberdiff.py +
+ * KERNL_CC=<2.96-ee-001003-1> -fno-optimize-sibling-calls (this
+ * compiler sibcalls simple "return f(x);" wrappers by default at
+ * -O2, which the real object's small dispatch wrappers do NOT do --
+ * the flag makes memberdiff builds match; without it every
  * _sceCallCode-backed wrapper below false-diffs as non-exact).
  *
- * Landed this pass, .data section fully byte-exact (156B, was 16B):
- *  - A new semaphore layer: _sceFsIobSemaMK lazily creates
- *    _fs_iob_semid/_fs_fsq_semid (one CreateSema call, struct reused
- *    for both, maxCount=1/initCount=1); _sceFsSemInit/_sceFsWaitS/
- *    _sceFsSigSema do the same for the single general-purpose
- *    _fs_semid mutex.  Logic and .data offsets confirmed exact;
- *    instruction-level register scheduling (frame size, where `sd
- *    ra` lands) is a residual, accepted after the usual two honest
- *    restructuring attempts didn't move it (see LIBKERNL-PLAN.md).
- *  - _sceCallCode: new shared "path + fno" RPC helper backing the
- *    five thin wrappers below (sceRemove/sceRmdir/sceDelDrv/
- *    sceChdir/sceUmount, all confirmed functionally exact modulo the
- *    known jal-target address-0 relocation-mislabeling false
- *    positive, plus a last-in-file missing-pad-nop artifact on
- *    sceUmount that will self-resolve once more functions follow
- *    it).  Wraps the whole call in the _fs_semid mutex but releases
- *    it right after the RPC returns, before waiting on a fresh
- *    per-call completion semaphore (maxCount=1/initCount=0) -- other
- *    callers aren't blocked on this one's IOP round trip.
- *  - new_iob/get_iob: di/ei bracket replaced by the _fs_iob_semid
- *    mutex, same shape as the DIntr/EIntr migrations elsewhere in
- *    libkernl this pass, just semaphore- instead of interrupt-based.
- *    _iob itself grew 16 -> 32 entries (confirmed via the object's
- *    .bss spacing, still 16B each).
- *  - sceFsInit: registers two new SIF cmd handlers
- *    (_sceFs_Rcv_Intr/_sceFs_Poff_Intr, fnos 0x80000011/0x80000013)
- *    under a DIntr/EIntr bracket, then the fno=0xff version-handshake
- *    RPC grows an 8-byte payload (was 0) handing the IOP both halves
- *    of the new double-buffered _rcv_data_cmd area; the reply's
- *    second word (double-buffering wanted) lands in the new
- *    _fs_rcv_bufdbl.  High-level logic reversed and believed
- *    correct; not yet byte-exact (115/124 instructions, real
- *    register-allocation delta, not just scheduling).
- *  - sceClose/sceLseek/sceOpen migrated to the same semaphore/
- *    completion-sema scheme _sceCallCode established, each with its
- *    own request-payload shift (path/fd/index fields move from
- *    offset 4 to 12+): sceClose (fno 1) EXACT logic, only a register-
- *    scheduling residual (96/96 instructions). sceLseek (fno 4) adds
- *    a real new piece: an SCE_NOWAIT (iob->flag&0x8000) request is
- *    registered into the new 32-slot _sceFs_q async-completion queue
- *    (own _fs_fsq_semid lock) instead of being waited on, returning 0
- *    immediately (140/142 instructions). sceOpen (fno 0) gains an
- *    optional 3rd `mode` arg (sifdev.h updated to `...`) and masks
- *    the wire flag with 0x6fffffff, not 2.0's 0x0fffffff (confirmed
- *    from the object's mask constant); iob->flag/fd updates after the
- *    RPC move under the separate _fs_iob_semid lock, not the general
- *    one already released by then.  sceOpen's own residual (170/162
- *    instructions) is NOT just scheduling: this compiler's `...`
- *    prologue spills 6 GPRs + 4 FPRs, but the reference spills only
- *    6 GPRs (and reads back just one) -- tried plain fixed-arity and
- *    K&R-style definitions too, neither reproduces the GPR-only
- *    shape, so kept the ISO `...`+va_arg form (behaviorally correct,
- *    matches the one register the reference actually reads) and
- *    accepted the residual.
- *  - Found _sceFs_q's real shape (32 x -1 int array, guarded by
- *    _fs_fsq_semid) and _fswildcard's real type (a `const char *`
- *    into .rodata, same "...." string as eeloadfile.o's _lf_wild --
- *    confirmed via .rel.data, not guessed) while landing sceLseek;
- *    both were placeholder/wrong-typed statics before this pass.
- *  - sceRead (fno 2) migrated too: same shape as sceWrite/sceLseek,
- *    plus a genuinely new unconditional
- *    sceSifWriteBackDCache(_send_data, 32) flushing the request
- *    itself before the RPC call (2.0 never did this).  No callback
- *    pointer is passed to sceSifCallRpc any more -- 2.0's
- *    fs_read_intr + its _intr_data argument are both gone, replaced
- *    by _sceFs_Rcv_Intr below (registered once, globally, in
- *    sceFsInit).  158/152 instructions, scheduling residual only.
- *  - _sceFs_Rcv_Intr partially landed: confirmed structure (buffer-
- *    half selection via ee_retbuf_sel, a 16B generic header + memcpy,
- *    a 25-way switch on a completion-shape selector recovered from
- *    the .rodata jump table, and a tail keyed on the header result's
- *    SIGN -- non-negative is a semaphore id to iSignalSema()
- *    directly, negative is a NOWAIT completion needing a _sceFs_q
- *    scan-and-clear instead) and one confirmed switch case: selector
- *    2 (== sceRead's fno) reproduces 2.0's fs_read_intr exactly, just
- *    at every offset +20.  The other 4 distinct targets the jump
- *    table names (selectors 11, 12, 23/25/26) fall through to a
- *    no-op `default`, same as every genuinely-unhandled selector --
- *    safe for now since nothing that would need them (sceGetstat,
- *    sceReadlink, etc.) is written yet, but real content, not
- *    scheduling: 90/226 instructions.  See LIBKERNL-PLAN.md's
- *    "_sceFs_Rcv_Intr structural findings" for what each of those 4
- *    targets is suspected (not confirmed) to be.
+ * MILESTONE: .data (156B) and .bss (6144B) are both now fully
+ * byte-exact, and all 12 of the original 2.0 functions are migrated
+ * to their real 2.4 shape (new_iob, get_iob, sceFsReset, sceFsInit,
+ * sceOpen, sceClose, sceLseek, sceRead, sceWrite, sceIoctl, plus
+ * _fs_version and the 5 device-dispatch functions folded from
+ * eestub.c originally). The core new infrastructure all these route
+ * through is landed too: a semaphore layer (_sceFsIobSemaMK/
+ * _sceFsSemInit/_sceFsWaitS/_sceFsSigSema, backing _fs_iob_semid/
+ * _fs_fsq_semid/_fs_semid), the shared _sceCallCode "path+fno" RPC
+ * dispatcher (backing the 5 thin wrappers sceRemove/sceRmdir/
+ * sceDelDrv/sceChdir/sceUmount), a 32-slot NOWAIT completion queue
+ * (_sceFs_q, its own _fs_fsq_semid lock), and _sceFs_Rcv_Intr, the
+ * shared async-completion SIF handler replacing 2.0's per-call
+ * fs_read_intr (structure confirmed, 1 of 5 completion shapes
+ * implemented -- the one sceRead needs). Every migrated function's
+ * remaining gap is a register-allocation/scheduling residual, not a
+ * content bug, EXCEPT sceOpen (a real, unresolved compiler `...`-
+ * prologue float-spill mismatch, tried three C shapes) and
+ * _sceFs_Rcv_Intr (4 of 5 completion-shape switch cases still an
+ * unconfirmed, currently-safe no-op). Full instruction-count-by-
+ * function detail and the specific new behaviors each function
+ * gained (SCE_NOWAIT handling, mask constants, lock scoping, etc.)
+ * are in LIBKERNL-PLAN.md's "Progress, 2026-08-25" sections rather
+ * than repeated here.
  *
  * NOT YET DONE (tracked in LIBKERNL-PLAN.md, not guessed at here):
  *  - _sceFs_Rcv_Intr's 4 remaining switch cases (selectors 11, 12,
- *    23, 25, 26 -- see above) and _sceFs_Poff_Intr (44B, still an
- *    empty placeholder body).
+ *    23, 25, 26) and _sceFs_Poff_Intr (44B, still an empty
+ *    placeholder body).
  *  - scePowerOffHandler is entirely unwritten.
- *  - sceIoctl is still its 2.0 body verbatim (down to still using the
- *    2.0-only _rcv_data buffer kept at the end of the statics block
- *    for it) -- not migrated.  Partial disassembly already found real
- *    new cmd handling beyond a payload reshuffle (cmd==2 reads a size
- *    out of the double-buffer via ee_retbuf_sel; sceSifCheckStatRpc
- *    is gone, replaced by direct inline data inspection whose shape
- *    isn't understood yet). sceIoctl is also one of the 5 functions
- *    (along with _sceFs_Rcv_Intr/scePowerOffHandler, already noted
- *    above) where the 2.4.2 reference disc (see ps2-sdk-242-disc-
- *    found memory note) differs in size from the /usr/local/sce_24
- *    reference this file has been built against -- worth a direct
- *    2.4.2 comparison when reversing it.
- *  - 15 more brand-new functions (sceMkdir, sceFormat, sceAddDrv,
+ *  - 16 brand-new functions (sceMkdir, sceFormat, sceAddDrv,
  *    sceDopen, sceDclose, sceDread, sceGetstat, sceChstat, sceRename,
  *    sceSync, sceMount, sceLseek64, sceDevctl, sceSymlink,
  *    sceReadlink, sceIoctl2) are entirely unwritten; all already have
  *    real signatures in sifdev.h.
  *  - .rodata's 104B jump table is now understood (backs
- *    _sceFs_Rcv_Intr's switch, see above) but the table's own bytes
- *    aren't emitted by this file yet (no C construct here reliably
- *    produces the identical table), so .rodata itself is still not
- *    byte-exact.
+ *    _sceFs_Rcv_Intr's switch) but its bytes aren't emitted by this
+ *    file yet (no C construct here reliably produces the identical
+ *    table), so .rodata itself is still not byte-exact.
+ *  - _sceFs_Rcv_Intr/scePowerOffHandler are 2 of the 5 functions
+ *    (with sceFsInit/sceRead/sceIoctl, both already landed against
+ *    sce_24) where the 2.4.2 reference disc (see ps2-sdk-242-disc-
+ *    found memory note) differs in size from the /usr/local/sce_24
+ *    reference this file has been built against -- worth a direct
+ *    2.4.2 comparison when finishing them.
  */
 #include <stdarg.h>
 #include "libkernl.h"
@@ -189,7 +123,6 @@ extern int sceSifInitRpc(u_int);
 extern int sceSifBindRpc(struct SifClient *, int, int);
 extern int sceSifCallRpc(struct SifClient *, int, int, void *, int,
                          void *, int, void *, void *);
-extern int sceSifCheckStatRpc(struct SifClient *);
 extern int sceSifWriteBackDCache(void *, int);
 extern void sceSifAddCmdHandler(u_int, void (*)(void *, void *), void *);
 extern int   memcmp(const void *, const void *, u_int);
@@ -251,15 +184,6 @@ static u_char _fsversion[4];
  * object's .bss spacing; interior layout not yet reversed. */
 static u_char _sif_FsRcv_Data[64] __attribute__((aligned(64)));
 static u_char _sif_FsPoff_Data[64] __attribute__((aligned(64)));
-
-/* 2.0-vintage buffer, still used by the not-yet-migrated sceIoctl
- * below. The real 2.4 object has no such symbol at all (folded into
- * _rcv_data_rpc/_rcv_data_cmd above) -- kept here, past every real
- * 2.4 .bss offset this pass has pinned down, until sceIoctl is
- * migrated too. (_intr_data, 2.0's other leftover buffer, is gone --
- * it was only ever used by fs_read_intr, itself gone now that
- * sceRead's real completion handling moved to _sceFs_Rcv_Intr.) */
-static u_int _rcv_data[4] __attribute__((aligned(64)));
 
 /* New at 2.4: lazily creates the two iob/fsq semaphores together, both
  * maxCount=1/initCount=1 (a plain mutex shape), guarded on
@@ -965,27 +889,97 @@ sceWrite(int fd, const void *buf, int size)
 	return -11;
 }
 
+/* Migrated to the semaphore/completion-sema scheme (fno 5), and grows
+ * real new cmd handling (fnos confirmed from the object, not
+ * guessed):
+ *  - cmd 1 (was: SCE_FS_EXECUTING via sceSifCheckStatRpc) is now a
+ *    purely local check: "is anything currently queued" is answered
+ *    by scanning _sceFs_q for any non-(-1) slot, under _fs_fsq_semid
+ *    -- sceSifCheckStatRpc is gone entirely, matching the new NOWAIT/
+ *    _sceFs_q infrastructure replacing the old IOP round trip.
+ *  - cmd 2/3 are new: a plain word (cmd 2) or doubleword (cmd 3) read
+ *    of the same field, offset 16 into the currently-selected
+ *    _rcv_data_cmd half (via ee_retbuf_sel) -- likely a last-transfer
+ *    size query, 32- vs 64-bit width picked by which cmd the caller
+ *    uses.
+ *  - Every other cmd value (0 included) is a general passthrough:
+ *    if arg is non-NULL, a fixed 1024 bytes starting at *arg* are
+ *    copied into the request (length marker set to 1024); if NULL,
+ *    nothing is copied (length marker 0) -- confirmed via the
+ *    object: always exactly 1024 bytes when arg is set, not sized to
+ *    whatever the specific cmd actually needs.  No NOWAIT/_sceFs_q
+ *    path here at all -- ioctls are always synchronous. */
 int
 sceIoctl(int fd, int cmd, void *arg)
 {
+	u_int *sd = (u_int *)_send_data;
 	struct Iob *iob = get_iob(fd);
+	struct SemaParam sp;
+	int r, id, reply, i;
 
+	_sceFsWaitS();
 	if (_fs_init == 0)
-		return -1;
-	if (iob == 0)
+		sceFsInit();
+	if (iob == 0 || iob->flag == 0) {
+		_sceFsSigSema();
 		return -SCE_EBADF;
-	if (iob->flag == 0)
-		return -SCE_EBADF;
-	if (cmd == 1) {
-		if (sceSifCheckStatRpc(&_cd) == 0)
-			*(u_int *)arg = 0;
-		else
-			*(u_int *)arg = cmd;
+	}
+	if (cmd == 2) {
+		*(u_int *)arg = *(volatile u_int *)(0x20000000 |
+		    ((u_int)_rcv_data_cmd + 16 + ee_retbuf_sel * 1088));
+		_sceFsSigSema();
 		return 0;
 	}
-	if ((iob->flag & 0x8000) != 0)
+	if (cmd == 3) {
+		*(uint64_t *)arg = *(volatile uint64_t *)(0x20000000 |
+		    ((u_int)_rcv_data_cmd + 16 + ee_retbuf_sel * 1088));
+		_sceFsSigSema();
 		return 0;
-	return _rcv_data[0];
+	}
+	if (cmd == 1) {
+		_sceFsIobSemaMK();
+		WaitSema(_fs_fsq_semid);
+		*(u_int *)arg = 0;
+		for (i = 0; i < 32; i++) {
+			if (_sceFs_q[i] != -1) {
+				*(u_int *)arg = 1;
+				break;
+			}
+		}
+		SignalSema(_fs_fsq_semid);
+		_sceFsSigSema();
+		return 0;
+	}
+	sd[3] = iob->fd;
+	sd[4] = cmd;
+	if (arg != 0) {
+		memcpy(_send_data + 20, arg, 1024);
+		*(u_int *)&_send_data[1052] = 1024;
+	} else {
+		*(u_int *)&_send_data[1052] = 0;
+	}
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[2] = 4;
+	sd[1] = (u_int)&reply;
+	sd[0] = id;
+	sceSifWriteBackDCache(_send_data, 1056);
+	r = sceSifCallRpc(&_cd, 5, 0, _send_data, 1056, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		DeleteSema(id);
+		_sceFsSigSema();
+		return -11;
+	}
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) != 0) {
+		WaitSema(id);
+		DeleteSema(id);
+		return reply;
+	}
+	DeleteSema(id);
+	return -11;
 }
 
 /* New at 2.4, thin _sceCallCode wrappers (fnos confirmed via the
