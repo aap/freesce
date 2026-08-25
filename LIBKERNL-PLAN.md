@@ -167,7 +167,14 @@ method, decisions.  Update as members land.
   -- see "Progress, 2026-08-25: intr.o's QueryIntrContext + DIntr/EIntr
   factor-out" below, including a real methodology finding (the real
   2.4 compiler beats the 990721 parity one for this new-at-2.4
-  content). See "Work order" below for the rest of the milestone.
+  content). `cache.o` landed the same day too (4a32a83): same
+  DIntr/EIntr factor-out pattern applied to SyncDCache/InvalidDCache --
+  see "Progress, 2026-08-25: cache.o's DIntr/EIntr factor-out" below,
+  including a `memberdiff.py` tooling-gap finding (a branch-target
+  masking miss, not a real content bug -- worth knowing about for the
+  rest of Milestone 2, several more members likely hit the same static
+  intra-file `jal` pattern). See "Work order" below for the rest of the
+  milestone.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -516,7 +523,10 @@ LANDED (dc20fb7, see "Progress, 2026-08-25: intr.o's QueryIntrContext
 + DIntr/EIntr factor-out" below): SetAlarm-family removal (from the
 klib.o pass), new `QueryIntrContext`, and EnableIntc/DisableIntc/
 EnableDmac/DisableDmac's inlined di/sync.p loop replaced by DIntr()/
-EIntr() calls.
+EIntr() calls. `cache.o` LANDED (4a32a83, see "Progress, 2026-08-25:
+cache.o's DIntr/EIntr factor-out" below): same DIntr/EIntr swap applied
+to SyncDCache/InvalidDCache; also surfaced a `memberdiff.py` branch-
+masking gap (documented, not fixed) that may recur on other members.
 
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
@@ -729,6 +739,57 @@ reaching for by default whenever a Milestone 2 member's diff turns out
 to be genuinely new content rather than a reshuffled carryover. Full
 `make all` (via freesce's own default toolchain, unaffected by which
 compiler was used for verification) builds clean.
+
+## Progress, 2026-08-25: cache.o's DIntr/EIntr factor-out
+
+Fourth member this session, same day as klib.o/thread.o/intr.o. Same
+pattern as intr.o's landing, applied to `SyncDCache`/`InvalidDCache`:
+confirmed via extracted-object diff against the real 2.4 cache.o
+(`.text` +16B, 2 new external relocations -- exactly the two new `jal`
+targets) that the inlined `di\n\tsync.p`-spin-loop and bare `ei` are
+replaced by calls to the already-existing `DIntr()`/`EIntr()`. The
+`flag = _fs_eie(); if (flag) ...` gate is untouched.
+`_sceSDC`/`_sceIDC`/`iSyncDCache`/`iInvalidDCache` (the shared cache-
+walk helpers and their interrupt-context tail-calls) are unchanged --
+identical sizes at both vintages, confirmed before touching source.
+
+Verified via `scripts/memberdiff.py` with the 990721 parity compiler,
+NOT the real 2.4 compiler this time: tried it (per intr.o's finding
+above) and it did WORSE here (`_sceSDC`/`_sceIDC` came out 38
+instructions against the reference's 40, `iSyncDCache`/
+`iInvalidDCache` grew too) -- because unlike `QueryIntrContext`, most
+of this file's content (the cache-walk helpers) is an UNCHANGED
+CARRYOVER, not new-at-2.4 content, so SDK24-PLAN.md's own "vintage
+compiler only for genuinely new content, the established parity
+compiler for carryovers" rule points back to 990721 here. `_sceSDC`
+and `iSyncDCache` land fully **EXACT** under 990721.
+`SyncDCache`/`InvalidDCache` carry only the same already-accepted
+COP0-read register-choice residual class documented for intr.o's
+wrappers above (this project already tried and reverted a bundling fix
+for this exact class -- not re-attempted).
+
+**Tooling finding, worth knowing for the rest of Milestone 2:**
+`_sceIDC`/`iInvalidDCache` scored non-exact (ratios 0.93/0.80) despite
+being byte-identical -- confirmed by direct raw-hex comparison, not
+guessed. Root cause is in `scripts/memberdiff.py`'s `norm()` branch-
+masking regex, not this landing: for a `jal`/`j` to a STATIC (same-TU)
+function, objdump prints the resolved absolute target as a BARE hex
+number before the `<sym+off>` (e.g. `jal 140 <_sceIDC>`), and whether
+that bare number happens to render with or without SCE's own archive
+carrying a leading `0x` depends on details of how the two objects were
+each produced -- `norm()`'s `0x[0-9a-f]+`->`X` pattern only catches
+the `0x`-prefixed form, so a bare `140` vs `a8` (different only because
+the two files place `_sceIDC` at different absolute offsets) slips
+through unmasked and reads as a content difference when it isn't one.
+Conditional branches (`bnez` etc.) already mask correctly via the
+`<[^>]+>`->`<X>` step, which strips the offset labels regardless of
+`0x` prefix -- only bare `jal`/`j` targets to local functions are
+affected. Not fixed here (script edits weren't in scope for a member
+landing), but worth remembering: a "ref N / ours N ins, ratio <1.0"
+report on a function whose only visible diff lines are `jal`/`j` to a
+same-file static helper is very likely this artifact, not a real bug --
+confirm with a direct hex/objdump comparison before spending time
+chasing it.
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
