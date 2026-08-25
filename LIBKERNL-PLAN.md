@@ -575,7 +575,21 @@ write-back-before-send step does one combined
 of skipping the second call entirely when sendbuf==recvbuf. Most
 changed functions land EXACT or within the already-documented
 while-loop-rotation residual. Not landed: sceSifExecRequest's DMA-send
-tail still has a real, not-yet-traced retry-looking gap.
+tail still has a real, not-yet-traced retry-looking gap. `iopheap.o`
+LANDED (9f95c54): real API growth, 4 functions -> 11. sceSifInitIopHeap/
+sceSifAllocIopHeap byte-identical to 2.0, untouched. sceSifFreeIopHeap's
+logic moves into new, more general sceSifFreeSysMemory (fno 2, same as
+before); FreeIopHeap becomes a thin wrapper. New sceSifAllocSysMemory
+(fno 4) sits alongside AllocIopHeap. Five new queries
+(QueryMemSize/QueryMaxFreeMemSize/QueryTotalFreeMemSize/
+QueryBlockTopAddress/QueryBlockSize, fnos 5-9) -- all already declared
+in sifdev.h, unused until now; return 0 if never bound but 0xffffffff
+(not 0) if the RPC call itself fails, a real deliberate distinction
+from Alloc/Free's shape. The old separate `_aih_data`/`_fih_data`
+arrays collapse into one shared `sdata` buffer (SCE's own recovered
+name) reused by every <=3-word request. 7/11 exact, including ALL
+new/changed content -- the 4 non-exact are untouched pre-existing
+residuals.
 
 **`tlbfunc.o` re-scoped up, not attempted this session:** looked like a
 small fix from its archive-level size delta (-60B, 19 functions both
