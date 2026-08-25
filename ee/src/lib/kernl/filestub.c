@@ -743,50 +743,94 @@ sceRead(int fd, void *buf, int size)
 	return _rcv_data[0];
 }
 
+/* Migrated to the semaphore/completion-sema scheme, same shape as
+ * sceLseek (fno 3): request payload is [12]=fd, [16]=buf (now sent
+ * unconditionally, not just when aligned like 2.0), [20]=size,
+ * [24]=n (the misalignment header length), [28..43]=n bytes of
+ * inline uncached-copied header data, [44]=iob index -- ssize is a
+ * fixed 48. NOWAIT registration into _sceFs_q is identical to
+ * sceLseek's. */
 int
 sceWrite(int fd, const void *buf, int size)
 {
 	u_int *sd = (u_int *)_send_data;
 	struct Iob *iob = get_iob(fd);
-	int r, n, mode;
-	u_char *p;
+	struct SemaParam sp;
+	u_int flag;
+	int r, n, i, id, reply, index;
+	const u_char *p;
 
-	if (_fs_init == 0)
+	_sceFsWaitS();
+	if (_fs_init == 0) {
+		_sceFsSigSema();
 		return -1;
-	if (iob == 0)
+	}
+	if (iob == 0 || (flag = iob->flag) == 0) {
+		_sceFsSigSema();
 		return -SCE_EBADF;
-	if (iob->flag == 0)
-		return -SCE_EBADF;
-	sd[0] = iob->fd;
-	sd[2] = size;
+	}
+	sd[3] = iob->fd;
+	index = iob - _iob;
+	sd[11] = index;
+	sd[4] = (u_int)buf;
+	sd[5] = size;
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[2] = 4;
+	sd[1] = (u_int)&reply;
+	sd[0] = id;
+	if (flag & 0x8000) {
+		_sceFsIobSemaMK();
+		WaitSema(_fs_fsq_semid);
+		if (_sceFs_q[0] == -1) {
+			_sceFs_q[0] = id;
+			sd[0] = -id;
+		} else {
+			for (i = 1; i < 32; i++) {
+				if (_sceFs_q[i] == -1) {
+					_sceFs_q[i] = sd[0];
+					sd[0] = -sd[0];
+					break;
+				}
+			}
+		}
+		SignalSema(_fs_fsq_semid);
+	}
 	if (((u_int)buf & 0xf) != 0)
 		n = 16 - ((u_int)buf & 0xf);
-	else {
-		sd[1] = (u_int)buf;
+	else
 		n = 0;
-	}
 	if (size < n)
 		n = size;
-	mode = (iob->flag & 0x8000) != 0;
-	if ((iob->flag & 0x20000000) == 0)
+	if ((flag & 0x20000000) == 0)
 		sceSifWriteBackDCache((void *)buf, size);
 	buf = (const void *)(0x20000000 | (u_int)buf);
-	sd[3] = n;
-	p = (u_char *)buf;
+	sd[6] = n;
+	p = (const u_char *)buf;
 	if (n > 0) {
-		int i;
 		for (i = 0; i < n; i++)
-			_send_data[16 + i] = p[i];
+			_send_data[28 + i] = p[i];
 	}
-	r = sceSifCallRpc(&_cd, 3, mode, _send_data, 32, _rcv_data, 4, 0, 0);
-	if (r < 0)
-		return -1;
-	{
-		u_int f = iob->flag & 0x8000;
-		if (f != 0)
-			return f;
+	r = sceSifCallRpc(&_cd, 3, 0, _send_data, 48, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		DeleteSema(id);
+		_sceFsSigSema();
+		return -11;
 	}
-	return _rcv_data[0];
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) != 0) {
+		if (flag & 0x8000) {
+			DeleteSema(id);
+			return 0;
+		}
+		WaitSema(id);
+		DeleteSema(id);
+		return reply;
+	}
+	DeleteSema(id);
+	return -11;
 }
 
 int
