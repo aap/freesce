@@ -591,6 +591,28 @@ name) reused by every <=3-word request. 7/11 exact, including ALL
 new/changed content -- the 4 non-exact are untouched pre-existing
 residuals.
 
+**`eeloadfile.o` LANDED (3b2c143):** the largest single reconstruction
+this session, 11 -> 18 functions -- already scoped in an earlier
+session as "6 new public functions", turned out to be 7 plus a real
+change to `_lf_version`. `_lf_version` gains a second wildcard
+acceptable version tag ("....", a real `const char *` pointer variable
+recovered from a real .data-size mismatch on the first attempt, not an
+inline array). The addr/args/argp logic in `sceSifLoadModuleBuffer`
+moves into new static `_sceSifLoadModuleBuffer` with a `result`
+out-param; `_sceSifLoadModule` gains the same plus moves `fno` to 5th
+position. Four brand-new entries (`sceSifStopModule` fno 7 -- SCE
+duplicates the whole `_sceSifLoadModuleBuffer` body rather than
+sharing it; `sceSifUnloadModule`/`sceSifSearchModuleByAddress` fnos
+8/10; `sceSifSearchModuleByName` fno 9), all already declared in
+sifdev.h. `.data`/`.rodata`/`.bss` all EXACT; every new/changed
+function hits the reference's exact or near-exact instruction count.
+Remaining residuals all trace to one root cause (tried and accepted
+after two honest attempts): `_lf_version`'s second guard clause
+compiles with the opposite fall-through arm from the reference, and
+every caller inherits a correlated small gap downstream -- same
+"shared-helper residual propagates to callers" pattern already
+accepted for `_fs_sc1` elsewhere.
+
 **`tlbfunc.o` re-scoped up, not attempted this session:** looked like a
 small fix from its archive-level size delta (-60B, 19 functions both
 vintages) but the function-name diff tells a different story -- 6
