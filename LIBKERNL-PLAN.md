@@ -555,7 +555,13 @@ sceResetttyinit" below for the full writeup. `sifcmd.o` LANDED
 2.0's shared-epilogue jump); _sceSifCmdIntrHdlr's entry `ei` also
 becomes EIntr() (its trailing `sync;ei` stays raw, unconverted, SCE's
 own inconsistency). The other 14 functions are byte-identical to 2.0.
-7/16 exact, matching the file's own 2.0 baseline exactly.
+7/16 exact, matching the file's own 2.0 baseline exactly. `kprintf.o`
+LANDED (0e760d9): `itof` (already dead code, zero callers, per its
+1.0 landing note) is gone entirely; `_printf` gains a DIntr()/EIntr()
+bracket around its whole body. Everything else in the file is
+byte-identical to 2.0. 0/8 exact under the 991111 compiler this file's
+own kernl-check uses -- matches the file's pre-existing baseline
+(never had a fully byte-exact function even for unchanged carryovers).
 
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
