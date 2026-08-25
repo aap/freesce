@@ -562,6 +562,20 @@ bracket around its whole body. Everything else in the file is
 byte-identical to 2.0. 0/8 exact under the 991111 compiler this file's
 own kernl-check uses -- matches the file's pre-existing baseline
 (never had a fully byte-exact function even for unchanged carryovers).
+`sifrpc.o` LANDED, mostly (4fe9e08): 10 of 22 functions changed. Most
+are the same DIntr/EIntr swap (sceSifInitRpc, sceSifSetRpcQueue,
+sceSifRegisterRpc, sceSifRemoveRpc, sceSifRemoveRpcQueue,
+sceSifGetNextRequest, sceSifExecRequest's critical section). Two real
+bug fixes found and landed: sceSifGetOtherData/sceSifBindRpc/
+sceSifCallRpc now free the allocated packet (and delete the semaphore,
+on one path) on every failure path after allocation succeeds -- 2.0
+leaked both on every one of these error returns; and sceSifCallRpc's
+write-back-before-send step does one combined
+`sceSifWriteBackDCache(sendbuf, ssize<rsize?ssize:rsize)` call instead
+of skipping the second call entirely when sendbuf==recvbuf. Most
+changed functions land EXACT or within the already-documented
+while-loop-rotation residual. Not landed: sceSifExecRequest's DMA-send
+tail still has a real, not-yet-traced retry-looking gap.
 
 **`tlbfunc.o` re-scoped up, not attempted this session:** looked like a
 small fix from its archive-level size delta (-60B, 19 functions both
