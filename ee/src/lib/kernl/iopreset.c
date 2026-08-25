@@ -24,14 +24,35 @@
  * to materialize, easy to misread as the small integers 1/4 instead
  * of the shifted bit patterns they actually are), not adjacent or
  * otherwise related bits.
+ *
+ * 2.4 diff-forward (PARTIAL -- see LIBKERNL-PLAN.md): sceSifResetIop
+ * gains one new call, `sceSifSetReg(SIF_SMFLG, 0x40000)` right after
+ * the reset packet's sceSifWriteBackDCache and before sceSifSetDma
+ * sends it -- proactively clearing the same "IOP synced" bit
+ * sceSifSyncIop tests/clears, so a stale synced flag from before the
+ * reset doesn't linger.  sceSifRebootIop's `printf` becomes
+ * `scePrintf` (confirmed from the real object's own relocation target
+ * name -- same rename kprintf.c's own family already uses elsewhere in
+ * this tree).  sceSifIsAliveIop is unchanged.
+ *
+ * sceSifSyncIop is NOT landed: the real 2.4 object no longer clears
+ * SIF_SMFLG's 0x40000 bit itself and calls a genuinely new external
+ * symbol instead of sceTtyInit -- confirmed directly from the object's
+ * own string table, not a typo of ours: `sceResetttyinit` (sic, triple
+ * "t"). Nothing in this tree defines that name at any vintage (checked
+ * tty.o's own real 2.4 object too -- it isn't there either), so this
+ * is presumably a new, undocumented libkernl entry point with no
+ * reference implementation available yet. Left at its 2.0 shape
+ * (clear the bit here, call the old sceTtyInit) rather than guess at
+ * `sceResetttyinit`'s behavior.
  */
 #include <sif.h>
 #include <sifcmd.h>
 #include <sifdev.h>
 #include <sifrpc.h>
-#include <stdio.h>
 
 extern int sceTtyInit(void);
+extern int scePrintf(const char *fmt, ...);
 
 /* Layout confirmed from the object's own store pattern: a 1-byte
  * `size' (always 104, this struct's own sizeof), 3 pad bytes the
@@ -89,6 +110,8 @@ sceSifResetIop(const char *arg, int mode)
 	sdd.mode = 0x44;
 	sdd.data = (unsigned int)&rdata;
 
+	sceSifSetReg(SIF_SMFLG, 0x40000);
+
 	if (sceSifSetDma(&sdd, 1) == 0)
 		return 0;
 
@@ -139,7 +162,7 @@ sceSifRebootIop(const char *img)
 		len = img - base;
 	}
 	if (len >= 81) {
-		printf("too long parameter '%s'\n", img);
+		scePrintf("too long parameter '%s'\n", img);
 		return 0;
 	}
 
