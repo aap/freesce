@@ -563,6 +563,19 @@ byte-identical to 2.0. 0/8 exact under the 991111 compiler this file's
 own kernl-check uses -- matches the file's pre-existing baseline
 (never had a fully byte-exact function even for unchanged carryovers).
 
+**`tlbfunc.o` re-scoped up, not attempted this session:** looked like a
+small fix from its archive-level size delta (-60B, 19 functions both
+vintages) but the function-name diff tells a different story -- 6
+kernel-mode functions gone (`DumpTLB`, `kPutTLBEntry`, `kSetTLBEntry`,
+`kGetTLBEntry`, `kProbeTLBEntry`, `kExpandScratchPad`) and 6 new ones
+in their place (`Copy`, `kCopy`, `GetEntryAddress` -- the same
+syscall-116 trampoline trio alarm.o/libosd.o already established --
+plus a new raw `_SetTLBEntry`, and two genuinely new public entries,
+`InitTLB`/`InitTLB32MB`). A real restructuring, not a quick diff --
+same difficulty class as `graph018.o` on the other half of this
+convergence effort (see `SDK24-PLAN.md`). Needs its own pass to trace
+what `InitTLB`/`InitTLB32MB` actually do before touching source.
+
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
 Landed on `sdk-2.4`: `alarm.o` (`InitAlarm`) and `libosd.o`
