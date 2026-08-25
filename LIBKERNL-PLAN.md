@@ -592,7 +592,19 @@ sceDread/sceGetstat/sceChstat/sceRename/sceSync/sceMount/sceLseek64/
 sceDevctl/sceSymlink/sceReadlink/sceIoctl2) are entirely unwritten.
 This is a multi-session member; treat it as its own standalone task
 going forward rather than bundled with the other, much smaller,
-diff-forward members in this bucket. `iopheap.o`
+diff-forward members in this bucket. **Continued same session
+(79df6db, bf98f31):** sceClose/sceLseek/sceOpen/sceWrite all migrated
+too -- see "Progress, 2026-08-25 (continued): sceClose/sceLseek/
+sceOpen/sceWrite migrated" below. sceRead/sceIoctl are next but turn
+out to need `_sceFs_Rcv_Intr` understood first (real new cmd-handling
+logic in sceIoctl, not just a payload reshuffle) -- recommended as its
+own dedicated pass. A real SDK 2.4.2 disc was also found this session
+(`/u/aap/lib/ps2`, see [[ps2-sdk-242-disc-found]]); filestub.o's
+39 functions match it in name and 34/39 in byte size against the
+`sce_24` reference this file has been built against, so continuing
+against `sce_24` is safe except for the 5 functions that differ
+(sceFsInit/sceRead/sceIoctl/scePowerOffHandler/_sceFs_Rcv_Intr --
+exactly the ones not yet landed). `iopheap.o`
 LANDED (9f95c54): real API growth, 4 functions -> 11. sceSifInitIopHeap/
 sceSifAllocIopHeap byte-identical to 2.0, untouched. sceSifFreeIopHeap's
 logic moves into new, more general sceSifFreeSysMemory (fno 2, same as
@@ -1073,10 +1085,10 @@ the real 2.4 filestub.o:
   `_sceFs_Poff_Intr` not being real functions yet (their addresses are
   taken here but they're empty placeholder bodies for now).
 
-**Left deliberately unstarted, not guessed at:** `_sceFs_Rcv_Intr`
-(900B -- the real interrupt-driven async read/write completion
-handler, replacing `fs_read_intr`) and `_sceFs_Poff_Intr` (44B) got
-empty placeholder bodies purely so the tree keeps linking;
+**Left deliberately unstarted, not guessed at (at that point):**
+`_sceFs_Rcv_Intr` (900B -- the real interrupt-driven async read/write
+completion handler, replacing `fs_read_intr`) and `_sceFs_Poff_Intr`
+(44B) got empty placeholder bodies purely so the tree keeps linking;
 `scePowerOffHandler` (already declared in sifdev.h) is entirely
 unwritten; `sceOpen`/`sceClose`/`sceLseek`/`sceRead`/`sceWrite`/
 `sceIoctl` are still verbatim 2.0 bodies, still using the 2.0-only
@@ -1092,6 +1104,74 @@ tail are consequently still unresolved. Both the shipping 990721
 compiler and the 2.4 compiler build the file clean (only the expected
 "used but never defined" would-be warnings, silenced by the
 placeholder bodies).
+
+## Progress, 2026-08-25 (continued): sceClose/sceLseek/sceOpen/sceWrite migrated
+
+Same session, resuming after a real SDK 2.4.2 disc was found at
+`/u/aap/lib/ps2` (DTL-S2324, Dec. 2001, proper one-fn-per-.o
+`libkernl.a` unlike the merged 22-member `/usr/local/sce_24` -- see
+[[ps2-sdk-242-disc-found]]). Spot check: filestub.o's 39 functions are
+identical in name between the two, and 34 of 39 are byte-size-
+identical too; only `sceFsInit`/`sceRead`/`sceIoctl`/
+`scePowerOffHandler`/`_sceFs_Rcv_Intr` differ (`.bss` differs by
+exactly 1088B, one buffer-half). Conclusion: kept building against
+`sce_24` for consistency with everything already landed, since the
+overlap is total for everything reversed so far -- flagged the 5
+differing functions for a direct 2.4.2 cross-check when reversing
+them, not yet done.
+
+Landed `sceClose` (fno 1, commit 79df6db): direct semaphore-scheme
+port of the 2.0 shape, request payload shifts from offset 4 to
+12/16 (fd, iob index), EXACT logic (96/96 instructions, register-
+scheduling residual only) -- iob->flag updates now happen under the
+general `_fs_semid` mutex like the RPC call itself, released together.
+Return value clamps a non-negative reply to plain 0 (confirmed via
+`slt`+`movn` in the object).
+
+Landed `sceLseek` (fno 4, same commit): same shape plus a genuinely
+new piece -- an `SCE_NOWAIT` (`iob->flag&0x8000`) request gets
+registered into a new 32-slot async-completion queue (`_sceFs_q`,
+guarded by its own `_fs_fsq_semid`, separate from the general mutex)
+instead of being waited on, returning 0 immediately after dispatch.
+140/142 instructions. This pass also corrected two placeholder statics
+found wrong while tracing it: `_sceFs_q` is a real 32-entry `int`
+array, all `-1` (confirmed from the object's raw `.data` bytes, not
+guessed) -- not the opaque byte blob it had been declared as; and
+`_fswildcard` is a `const char *` into `.rodata` (confirmed via
+`.rel.data`, same "...." string `eeloadfile.o`'s `_lf_wild` already
+established), not a plain flag word.
+
+Landed `sceOpen` (fno 0, same commit): gains an optional 3rd `mode`
+argument (`sifdev.h`'s declaration updated to `...`, matching the
+POSIX `open()` convention), masks the wire flag with `0x6fffffff` (2.0
+used `0x0fffffff` -- confirmed from the object's mask constant, a real
+vintage difference not a typo), and moves `iob->flag`/`iob->fd`
+updates to the separate `_fs_iob_semid` lock (the general mutex is
+already released by then). Real, not-just-scheduling residual
+(170/162 instructions): this compiler's `...` prologue spills 6 GPRs
+*and* 4 FPRs, but the reference spills only the 6 GPRs (and reads back
+just one of them) -- tried a plain fixed-arity 3-int definition and an
+old-style K&R definition too, neither reproduces the GPR-only shape
+this compiler ever produces, so kept the behaviorally-correct ISO
+`...`+`va_arg` form and accepted the gap.
+
+Landed `sceWrite` (fno 3, commit bf98f31): same shape as `sceLseek`
+(NOWAIT -> `_sceFs_q` registration identical), plus `buf`'s address is
+now sent in the request payload unconditionally, not only when
+16-byte-aligned like 2.0. 178/176 instructions, scheduling residual
+only.
+
+**Still open, now more precisely scoped:** `sceIoctl` and `sceRead`
+turn out to be a much deeper task than the functions above -- partial
+disassembly of `sceIoctl` found real NEW cmd handling (cmd==2 reads a
+size out of the double-buffer via `ee_retbuf_sel`, a `.data` read at
+offset 0 compared against cmd for a path not yet understood,
+`sceSifCheckStatRpc` is gone entirely, replaced by direct inline data
+inspection) that depends on understanding `_sceFs_Rcv_Intr`'s 900B
+completion-handler body first, not just a payload-offset reshuffle
+like the four functions above. Recommend tackling
+`_sceFs_Rcv_Intr` before `sceRead`/`sceIoctl`, as its own dedicated
+pass, rather than piecemeal.
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
