@@ -51,17 +51,31 @@
  * far, not correctness bugs.
  *
  * Reconstructed from SCE's 1.0 kprintf.o (DTL-S12000).
+ *
+ * 2.4 diff-forward (landed): `itof` -- already dead code with zero
+ * call sites at 1.0 (see the earlier landing note) -- is gone from the
+ * real 2.4 object entirely; removed here too, git history has it.
+ * `_printf` gains a DIntr()/EIntr() bracket around its whole body
+ * (confirmed via extracted-object diff: +40B, and the two new external
+ * relocations are DIntr/EIntr, not the `kputchar`/`kputchar` labels
+ * objdump prints for them -- same address-0 mislabeling artifact
+ * documented for cache.o/glue.o/sifcmd.o, since kputchar is this
+ * file's own first symbol). kputchar/serialPutchar/deci2Putchar/ftoi/
+ * printfloat/kprintf/scePrintf are all byte-identical to 2.0 --
+ * confirmed via extracted-object diff, zero work needed.
  */
 #include <stdarg.h>
 
 #include <eetypes.h>
 #include <deci2.h>		/* kputs(), exported by deci2.o */
 
+extern int DIntr(void);
+extern int EIntr(void);
+
 static void kputchar(int c);		/* SIO byte out */
 static void serialPutchar(int c);	/* '\n' -> "\r\n" */
 static void deci2Putchar(int c);	/* DECI2 TTY, line buffered */
 int ftoi(uint64_t x);			/* double bits -> int, rounded */
-uint64_t itof(uint64_t x);		/* int -> double bits (uncalled) */
 void printfloat(double x);		/* double -> text */
 int _printf(const char *fmt, uint64_t *args);
 
@@ -149,46 +163,6 @@ int ftoi(uint64_t x)
 	return (int32_t)x;
 }
 
-uint64_t itof(uint64_t x)
-{
-	int64_t e = 0;
-	uint64_t sign = 0;
-	uint64_t v;
-	double d;
-	union { double d; uint64_t u; } cvt;
-
-	if (x == 0)
-		return 0;
-	v = x;
-	if ((int64_t)x < 0) {
-		v = (uint64_t)-(int64_t)x;
-		sign = (uint64_t)0x8000 << 48;
-	}
-	if (v != 1) {
-		do {
-			v >>= 1;
-			e++;
-		} while (v != 1);
-	}
-	if (e < 53) {
-		x = (uint64_t)((int64_t)x << (64 - (uint32_t)e));
-		x = (uint64_t)((int64_t)x >> 12);
-		v = (e + 1023) << 52;
-	} else {
-		v = 1ULL << 52;	/* dead for int inputs (e <= 31) */
-	}
-	x |= sign | v;
-	if ((int64_t)x < 0) {
-		x = (x & 1) | (x >> 1);
-		d = __floatdidf((int64_t)x);
-		d = dpadd(d, d);
-	} else {
-		d = __floatdidf((int64_t)x);
-	}
-	cvt.d = d;
-	return cvt.u;
-}
-
 void printfloat(double x)
 {
 	int scale = 0;
@@ -230,7 +204,9 @@ int _printf(const char *fmt, uint64_t *args)
 	const char *p = fmt;
 	uint64_t *ap = args;
 	char tbuf[32];
+	unsigned int flag;
 
+	flag = DIntr();
 	for (;;) {
 		char c;
 		char *pad;
@@ -476,6 +452,8 @@ int _printf(const char *fmt, uint64_t *args)
 			break;
 		}
 	}
+	if (flag)
+		EIntr();
 	return 0;
 }
 
