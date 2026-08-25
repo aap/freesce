@@ -1161,6 +1161,62 @@ now sent in the request payload unconditionally, not only when
 16-byte-aligned like 2.0. 178/176 instructions, scheduling residual
 only.
 
+## Progress, 2026-08-25 (continued further): sceRead + _sceFs_Rcv_Intr's structure
+
+Same session, resuming after recording `_sceFs_Rcv_Intr`'s structural
+findings above without implementing them. Reversed `sceRead`'s own
+request side first (commit 9f661d8), as recommended -- turned out to
+be a clean, direct application of the same semaphore-scheme shape
+`sceLseek`/`sceWrite` already established (fno 2), plus one new piece:
+an unconditional `sceSifWriteBackDCache(_send_data, 32)` flushing the
+request itself before the RPC call, which 2.0 never did. No callback
+pointer is passed to `sceSifCallRpc` any more -- 2.0's `fs_read_intr`
+and its `_intr_data` argument are both gone, confirming the earlier
+guess that the real completion work moved entirely into
+`_sceFs_Rcv_Intr`. 158/152 instructions, scheduling residual only.
+`_intr_data` (2.0's other leftover buffer, only ever used by
+`fs_read_intr`) is now fully dead and removed.
+
+With `sceRead`'s request side as a concrete anchor, landed
+`_sceFs_Rcv_Intr`'s confirmed structure for real (same commit): buffer-
+half selection via the new `ee_retbuf_sel` (resolving its real purpose,
+guessed at but unconfirmed when first declared), the 16B generic
+header + `memcpy`, the 25-way switch on a completion-shape selector
+(recovered from the `.rodata` jump table), and a tail keyed on the
+header's result-word SIGN -- non-negative IS the semaphore id to
+`iSignalSema()` directly; negative is `-id` for a NOWAIT completion,
+scanned for in `_sceFs_q` and cleared (`-1`) instead of any signal,
+matching `sceRead`/`Write`/`Lseek`'s own NOWAIT registration exactly.
+One switch case is fully confirmed: selector 2 (`sceRead`'s own fno)
+reproduces 2.0's `fs_read_intr` *exactly*, just at every offset +20 --
+strong, mechanical confirmation that the two really are the same
+logic moved into a shared handler. The other 4 distinct jump targets
+the table names (selectors 11, 12, 23/25/26) are left as an
+unconfirmed no-op `default`, matching every genuinely-unhandled
+selector -- real content gap, not scheduling (90/226 instructions),
+but safe for now since nothing that would exercise them (`sceGetstat`,
+`sceReadlink`, etc.) is written yet. Suspected (not confirmed)
+mappings noted in the structural-findings section above still stand:
+selector 12's 64B bulk copy matching `sizeof(struct sce_stat)` is the
+strongest lead for a future session picking this back up.
+
+**Session tally so far:** klib.o (partial), thread.o, intr.o, cache.o,
+tty.o, glue.o, sifcmd.o, kprintf.o, sifrpc.o (mostly), iopheap.o,
+eeloadfile.o (mostly), iopreset.o (partial), deci2.o (free) all landed
+per the earlier progress notes; `filestub.o` (large, ongoing) now has
+`.data` fully EXACT, the semaphore layer, `_sceCallCode`, `new_iob`/
+`get_iob`, `sceFsInit`, `sceClose`/`sceLseek`/`sceOpen`/`sceWrite`/
+`sceRead` all landed, and `_sceFs_Rcv_Intr`'s structure understood with
+1 of 5 completion shapes confirmed. Twenty commits total this session
+across `freesce_24` and `docs`. Remaining in `filestub.o`: `sceIoctl`
+(needs its own new-cmd-handling logic traced), `scePowerOffHandler`/
+`_sceFs_Poff_Intr` (entirely unstarted), `_sceFs_Rcv_Intr`'s 4
+remaining switch cases, and 15 brand-new functions (all already have
+real `sifdev.h` signatures). Remaining Milestone 2 carryover bucket
+beyond `filestub.o`: `tlbfunc.o` (re-scoped, real restructuring),
+`diei.o`/`initsys.o` (from-scratch), and `exit.o` (still coupled to
+`klib.o`'s own remaining Exit-family rename).
+
 **Still open, now more precisely scoped:** `sceIoctl` and `sceRead`
 turn out to be a much deeper task than the functions above -- partial
 disassembly of `sceIoctl` found real NEW cmd handling (cmd==2 reads a
