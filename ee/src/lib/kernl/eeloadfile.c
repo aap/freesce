@@ -1,8 +1,8 @@
 /* eeloadfile.c -- 2.0 EE-side IOP module/ELF loader (libkernl member
  * eeloadfile.o).  Replaces 1.0's eeloadelf.c (sceSifLoadElf only);
- * this is the *small* 2.0 shape (7 functions) -- 2.4 grows a
- * LoadStartModule/StopModule/UnloadModule/SearchModuleBy* family this
- * member does not have.
+ * 2.0's own shape had 7 functions -- 2.4 grows a LoadStartModule/
+ * StopModule/UnloadModule/SearchModuleBy* family (landed, see the
+ * "2.4 diff-forward" note near the end of this comment).
  *
  * All seven entry points share one 512-byte request/reply buffer
  * (_senddata) and one bind helper (_lf_bind), which binds the IOP
@@ -31,17 +31,33 @@
  *   sceSifGetIopAddr/SetIopAddr (fno 3/2): [0]=id [4]=type [8]=value
  *     (Get/Set's own value width, byte/half/word per type)
  *
- * __ps2_klibinfo__ is a real 2.0 klib.o export (content
- * "PsIIlibkernl2000", confirmed against the DTL-S12010 reference)
- * that freesce's own klib.c does not define, since that member stays
- * 1.0-vintage for this milestone (LIBKERNL-PLAN.md's minimal
- * eeloadfile.o-only step). Defined here as a minimal stand-in --
- * move to klib.c if/when a full 2.0 klib rebuild happens. This
- * supersedes LIBKERNL-PLAN.md's earlier "no new external
- * dependencies" note, which was written before this disassembly.
+ * __ps2_klibinfo__ is a real klib.o export now defined in klib.c
+ * itself (content "PsIIlibkernl2540" at 2.4 -- see klib.c's own header
+ * comment for that finding); this file just references it via
+ * `extern`.
  *
  * Reversed from DTL-S12010 libkernl.a(eeloadfile.o); built with
  * 2.9-ee-990721 (make kernl-check).
+ *
+ * 2.4 diff-forward (landed): `_lf_version` gains a second, wildcard
+ * acceptable version ("....", see its own comment). The
+ * addr/args/argp request-building logic that used to live directly in
+ * `sceSifLoadModuleBuffer` moves into a new static
+ * `_sceSifLoadModuleBuffer`, gaining a `result` out-parameter (the
+ * response's second word, previously discarded) -- both
+ * `sceSifLoadModuleBuffer` and the new `sceSifLoadStartModuleBuffer`
+ * are now thin callers. `_sceSifLoadModule` gains the same `result`
+ * out-param, and its existing `fno` parameter moves to 5th position
+ * (register $t0, this file's established >4-arg convention) to make
+ * room -- `sceSifLoadModule`/new `sceSifLoadStartModule` are its thin
+ * callers, both still passing fno 0. Four brand-new public entries:
+ * `sceSifStopModule` (fno 7, SCE duplicates _sceSifLoadModuleBuffer's
+ * whole body rather than sharing it, reproduced as observed),
+ * `sceSifUnloadModule`/`sceSifSearchModuleByAddress` (fnos 8/10,
+ * single-word requests), `sceSifSearchModuleByName` (fno 9, same
+ * name-in-buffer shape as _sceSifLoadModule's path handling). All
+ * seven new/changed functions' signatures came from sifdev.h's
+ * existing declarations (already present, unused until now).
  */
 #include "devtab.h"
 #include "sifdev.h"
@@ -71,6 +87,11 @@ static int _bind_check = -1;
 static u_char _senddata[512] __attribute__((aligned(64)));
 static struct SifClient cd;
 static u_char _lfversion[4];
+/* New at 2.4: a second acceptable version tag _lf_version also treats
+ * as a match, alongside __ps2_klibinfo__'s own. A real pointer
+ * variable (confirmed via the object's .data relocation, a 4B R_MIPS_32
+ * pointer into .rodata -- not an inline array), not guessed at. */
+static const char *_lf_wild = "....";
 
 static int _lf_bind(void)
 {
@@ -99,9 +120,20 @@ static int _lf_bind(void)
 	return 0;
 }
 
+/* 2.4 diff-forward (landed): gains a second, wildcard acceptable
+ * version -- if the IOP server's reported version matches neither
+ * __ps2_klibinfo__'s own tag NOR "....", NOW returns a clean boolean
+ * (0/1) instead of memcmp's raw tri-state result; matched either way,
+ * returns 0. Confirmed via extracted-object diff against the real 2.4
+ * eeloadfile.o (48B -> 144B) -- the shape of a genuinely new fallback
+ * check, not a register-allocation residual. */
 static int _lf_version(void)
 {
-	return memcmp(_lfversion, __ps2_klibinfo__ + 12, 4);
+	if (memcmp(_lfversion, __ps2_klibinfo__ + 12, 4) == 0)
+		return 0;
+	if (memcmp(_lfversion, _lf_wild, 4) == 0)
+		return 0;
+	return memcmp(__ps2_klibinfo__ + 12, _lf_wild, 4) != 0;
 }
 
 int sceSifLoadFileReset(void)
@@ -111,7 +143,13 @@ int sceSifLoadFileReset(void)
 	return 0;
 }
 
-int sceSifLoadModuleBuffer(const void *addr, int args, const char *argp)
+/* 2.4 diff-forward: the real logic moves here, gaining a `result`
+ * out-parameter (the response's second word, previously discarded) --
+ * sceSifLoadModuleBuffer/sceSifLoadStartModuleBuffer below are both
+ * thin callers now. Confirmed via extracted-object diff. */
+static int
+_sceSifLoadModuleBuffer(const void *addr, int args, const char *argp,
+			int *result)
 {
 	int r;
 
@@ -132,11 +170,118 @@ int sceSifLoadModuleBuffer(const void *addr, int args, const char *argp)
 	r = sceSifCallRpc(&cd, 6, 0, _senddata, 512, _senddata, 4, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
+	*result = *(u_int *)(_senddata + 4);
 	return *(u_int *)_senddata;
 }
 
+/* New at 2.4, fno 7: same request shape as _sceSifLoadModuleBuffer
+ * above (module id in place of a buffer address) -- SCE's own object
+ * duplicates the whole function body rather than sharing it via a
+ * parameter the way _sceSifLoadModule's fno already does; reproduced
+ * as observed, not refactored into a shared helper. */
+int
+sceSifStopModule(int modid, int args, const char *argp, int *result)
+{
+	int r;
+
+	if (_lf_bind() < 0)
+		return -SCE_EBINDMISS;
+	if (_lf_version() != 0)
+		return -SCE_EVERSIONMISS;
+	*(u_int *)_senddata = (u_int)modid;
+	if (argp == 0) {
+		*(u_int *)(_senddata + 4) = 0;
+	} else if (args >= 253) {
+		memcpy(_senddata + 260, argp, 252);
+		*(u_int *)(_senddata + 4) = 252;
+	} else {
+		memcpy(_senddata + 260, argp, args);
+		*(u_int *)(_senddata + 4) = args;
+	}
+	r = sceSifCallRpc(&cd, 7, 0, _senddata, 512, _senddata, 4, 0, 0);
+	if (r < 0)
+		return -SCE_ECALLMISS;
+	*result = *(u_int *)(_senddata + 4);
+	return *(u_int *)_senddata;
+}
+
+/* New at 2.4, fno 8: a single-word request, same bind/version guard. */
+int
+sceSifUnloadModule(int modid)
+{
+	int r;
+
+	if (_lf_bind() < 0)
+		return -SCE_EBINDMISS;
+	if (_lf_version() != 0)
+		return -SCE_EVERSIONMISS;
+	*(u_int *)_senddata = (u_int)modid;
+	r = sceSifCallRpc(&cd, 8, 0, _senddata, 4, _senddata, 4, 0, 0);
+	if (r < 0)
+		return -SCE_ECALLMISS;
+	return *(u_int *)_senddata;
+}
+
+/* New at 2.4, fno 9: same name-in-the-buffer shape as
+ * _sceSifLoadModule's path handling, minus the args/argp tail. */
+int
+sceSifSearchModuleByName(const char *modulename)
+{
+	int r;
+
+	if (_lf_bind() < 0)
+		return -SCE_EBINDMISS;
+	if (_lf_version() != 0)
+		return -SCE_EVERSIONMISS;
+	strncpy((char *)_senddata + 8, modulename, 252);
+	_senddata[259] = 0;
+	r = sceSifCallRpc(&cd, 9, 0, _senddata, 512, _senddata, 4, 0, 0);
+	if (r < 0)
+		return -SCE_ECALLMISS;
+	return *(u_int *)_senddata;
+}
+
+/* New at 2.4, fno 10: same single-word request shape as
+ * sceSifUnloadModule, an address instead of a module id. */
+int
+sceSifSearchModuleByAddress(const void *addr)
+{
+	int r;
+
+	if (_lf_bind() < 0)
+		return -SCE_EBINDMISS;
+	if (_lf_version() != 0)
+		return -SCE_EVERSIONMISS;
+	*(u_int *)_senddata = (u_int)addr;
+	r = sceSifCallRpc(&cd, 10, 0, _senddata, 4, _senddata, 4, 0, 0);
+	if (r < 0)
+		return -SCE_ECALLMISS;
+	return *(u_int *)_senddata;
+}
+
+int sceSifLoadModuleBuffer(const void *addr, int args, const char *argp)
+{
+	int dummy;
+
+	return _sceSifLoadModuleBuffer(addr, args, argp, &dummy);
+}
+
+int sceSifLoadStartModuleBuffer(const void *addr, int args, const char *argp,
+				int *result)
+{
+	return _sceSifLoadModuleBuffer(addr, args, argp, result);
+}
+
+/* 2.4 diff-forward: gains a `result` out-param (same offset+4-of-the-
+ * response convention _sceSifLoadModuleBuffer above uses) and moves
+ * `fno` to a 5th parameter to make room for it -- confirmed via
+ * extracted-object diff (512B -> 552B) and the object's own register
+ * convention for a 5th+ argument ($t0, same as sceSifCallRpc's own
+ * >4-arg calls elsewhere in this tree). Both current callers still
+ * pass fno 0; nothing in the object suggests another value is ever
+ * used, but the parameter is real. */
 static int _sceSifLoadModule(const char *path, int args, const char *argp,
-                             int fno)
+                             int *result, int fno)
 {
 	int r;
 
@@ -159,12 +304,21 @@ static int _sceSifLoadModule(const char *path, int args, const char *argp,
 	r = sceSifCallRpc(&cd, fno, 0, _senddata, 512, _senddata, 4, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
+	*result = *(u_int *)(_senddata + 4);
 	return *(u_int *)_senddata;
 }
 
 int sceSifLoadModule(const char *filename, int args, const char *argp)
 {
-	return _sceSifLoadModule(filename, args, argp, 0);
+	int dummy;
+
+	return _sceSifLoadModule(filename, args, argp, &dummy, 0);
+}
+
+int sceSifLoadStartModule(const char *filename, int args, const char *argp,
+			  int *result)
+{
+	return _sceSifLoadModule(filename, args, argp, result, 0);
 }
 
 static int _sceSifLoadElfPart(const char *name, const char *secname,
