@@ -51,11 +51,30 @@
  * (5) The disable-interrupts bracket at the top of sceSifInitCmd upgrades
  *     from 1.0's bare unconditional `di` to the verified retry loop (di
  *     does not take effect until the pipeline drains) already established
- *     for cache.c/tty.c/glue.c; inlined raw asm here too, not a DIntr()
- *     call, matching that same idiom.
+ *     for cache.c/tty.c/glue.c; inlined raw asm at 2.0 (matching that same
+ *     idiom), but 2.4 swaps it for a DIntr()/EIntr() call pair -- see the
+ *     2.4 diff-forward note below.
  * (6) _sceSifCmdIntrHdlr now `ei`s immediately after entry (nested-interrupt
  *     friendly), before copying/dispatching the packet; 1.0 processes the
  *     whole handler with interrupts still masked from the outer ISR chain.
+ *
+ * 2.4 diff-forward (landed): sceSifInitCmd's inlined `di\n\tsync.p` retry
+ * loop and the unconditional `ei` in its "already initialized" branch both
+ * become DIntr()/EIntr() calls -- confirmed via extracted-object diff
+ * against the real 2.4 sifcmd.o. The "already initialized" branch's
+ * epilogue also duplicates inline (its own register-restore + a genuine
+ * tail call to EIntr) rather than jumping forward to a shared epilogue at
+ * the end of the function the way 2.0 did -- the else-branch no longer
+ * needs one, since neither branch has anything left to do after its own
+ * EIntr() call. _sceSifCmdIntrHdlr's entry `ei` (item 6 above) also
+ * becomes an EIntr() call; the trailing `sync;ei` pair near the end of the
+ * same function stays inlined raw asm, unconverted -- an inconsistency
+ * SCE's own object shows, reproduced as observed rather than unified.
+ * Everything else in this file (_set_sreg/_change_addr/GetSreg/SetSreg/
+ * GetDataTable/SetCmdBuffer/SetSysCmdBuffer/AddCmdHandler/
+ * RemoveCmdHandler/_sceSifSendCmd/sceSifSendCmd/isceSifSendCmd/
+ * sceSifWriteBackDCache) is byte-identical to 2.0 -- confirmed via
+ * extracted-object diff, zero work needed.
  */
 #include "libkernl.h"
 #include "eekernel.h"
@@ -161,12 +180,10 @@ sceSifInitCmd(void)
 {
 	int i;
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	if (_cmd_init_check) {
-		__asm__ volatile("ei" ::: "memory");
+		EIntr();
 	} else {
 		_cmd_init_check = 1;
 
@@ -191,7 +208,7 @@ sceSifInitCmd(void)
 		_sys_buffer[1].data = &_data_table;
 		_sys_buffer[0].data = &_data_table;
 
-		__asm__ volatile("ei" ::: "memory");
+		EIntr();
 		FlushCache(0);
 
 		sif0_handleid = AddDmacHandler(5, _sceSifCmdIntrHdlr, 0);
@@ -355,7 +372,7 @@ _sceSifCmdIntrHdlr(int channel)
 	u_long128 packet[8];
 	int size, pktquads;
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 
 	header = dt->pbuf;
 	size = header->psize;
