@@ -527,6 +527,20 @@ EIntr() calls. `cache.o` LANDED (4a32a83, see "Progress, 2026-08-25:
 cache.o's DIntr/EIntr factor-out" below): same DIntr/EIntr swap applied
 to SyncDCache/InvalidDCache; also surfaced a `memberdiff.py` branch-
 masking gap (documented, not fixed) that may recur on other members.
+`tty.o` LANDED (1db8f93): 6/7 functions byte-identical to 2.0 outright
+(zero work), only `sceTtyWrite` changed (same DIntr/EIntr swap,
+unconditional both ways -- no `flag` gate at either vintage).
+`deci2.o` confirmed a FREE WIN, no commit needed: its 2.0 and 2.4
+reference objects are 100% byte-identical (`cmp` clean on the
+extracted objects), so the already-landed 2.0 source is already
+correct for 2.4 as-is. `iopreset.o` LANDED PARTIALLY (c6a5638):
+sceSifResetIop gains one new `sceSifSetReg(SIF_SMFLG, 0x40000)` call
+(clean, fully understood); sceSifRebootIop's `printf`->`scePrintf`
+rename landed but its second copy loop has an unchased structural
+gap; sceSifSyncIop NOT landed at all -- the real object calls a brand
+new external symbol, `sceResetttyinit` (sic, triple "t", confirmed
+from the object's own string table), with no reference implementation
+anywhere in the tree at any vintage.
 
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
