@@ -537,10 +537,18 @@ correct for 2.4 as-is. `iopreset.o` LANDED PARTIALLY (c6a5638):
 sceSifResetIop gains one new `sceSifSetReg(SIF_SMFLG, 0x40000)` call
 (clean, fully understood); sceSifRebootIop's `printf`->`scePrintf`
 rename landed but its second copy loop has an unchased structural
-gap; sceSifSyncIop NOT landed at all -- the real object calls a brand
-new external symbol, `sceResetttyinit` (sic, triple "t", confirmed
-from the object's own string table), with no reference implementation
-anywhere in the tree at any vintage.
+gap; sceSifSyncIop NOT landed at first pass -- the real object calls a
+brand new external symbol, `sceResetttyinit` (sic, triple "t",
+confirmed from the object's own string table), with no reference
+implementation anywhere in the tree at that point. `glue.o` LANDED
+(12f9eb2), same session, and resolved that exact gap: new
+`sceResetttyinit` (the symbol iopreset.o needed), VSync/VSync2 gain a
+DIntr/EIntr bracket, sbrk's failure-path `ei` gains the `if(en)` gate
+its success path already had (fixing SCE's own 2.0-era inconsistency),
+putnum/get_mem_info gone. 13/16 exact. iopreset.c's sceSifSyncIop then
+landed for real too (now calls sceResetttyinit, EXACT) -- iopreset.o
+is now 2/4 exact, up from 1/4. See "Progress, 2026-08-25: glue.o's new
+sceResetttyinit" below for the full writeup.
 
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
@@ -804,6 +812,60 @@ report on a function whose only visible diff lines are `jal`/`j` to a
 same-file static helper is very likely this artifact, not a real bug --
 confirm with a direct hex/objdump comparison before spending time
 chasing it.
+
+## Progress, 2026-08-25: glue.o's new sceResetttyinit
+
+Fifth new-content member this session (after klib.o/thread.o/intr.o/
+cache.o), landed after tty.o/deci2.o/iopreset.o's smaller passes.
+Confirmed via extracted-object diff against the real 2.4 glue.o (16
+functions vs 2.0's 17):
+
+- **New `sceResetttyinit`** (first function in the object): `ttyinit =
+  0` -- forces `write()`/`read()`'s next call to redo `sceTtyInit()`
+  rather than reuse the old TTY link. This is the exact symbol
+  iopreset.o's `sceSifSyncIop` needed and didn't have in the pass
+  above -- resolved immediately by wiring `iopreset.c` to call it
+  instead of the old `sceSifSetReg`+`sceTtyInit` pair, landing
+  `sceSifSyncIop` **EXACT** (iopreset.o now 2/4 exact, up from 1/4).
+- **VSync/VSync2** both gain a `DIntr()`/`EIntr()` bracket (with an
+  explicit `sync` barrier between the write and the `EIntr()` check --
+  missed on the first attempt, same barrier cache.o/intr.o's wrappers
+  already establish, added once memberdiff flagged it) around their
+  INTC_STAT writes, previously unconditional/unbracketed at 2.0.
+- **sbrk's failure-path `ei`** gains the same `if(en)` gate its
+  success path already had -- fixing the exact inconsistency this
+  file's own 2.0-era comment already flagged as SCE's own.
+- **putnum/get_mem_info** (2.0's two debug helpers, and `print`'s only
+  caller) are gone entirely, confirmed absent from the real 2.4
+  object -- removed, git history has them. This also resolves klib.o's
+  own earlier `print`->`_print` finding: nothing calls the public name
+  any more anywhere in the tree, consistent with the earlier pass's
+  observation that the real 2.4 glue.o had no relocation to it.
+- write/read/open/close/ioctl/lseek/isatty/fstat/getpid/kill/stat/
+  unlink are all byte-identical to 2.0 -- confirmed via extracted-
+  object diff. An early ref-vs-ref check of this file found several of
+  these apparently "differing," which traced entirely to the same
+  external-`jal`-label artifact cache.o's landing already documented
+  (a bare `jal 0` target gets objdump-labeled by whatever symbol
+  happens to sit at address 0 in *that* file, not the real callee
+  name) -- not a real difference, confirmed once cross-checked against
+  `close`/`ioctl`/`lseek`/`isatty`/`fstat`/`getpid` which have no such
+  call and reported clean immediately.
+
+Verified via `scripts/memberdiff.py`: 13/16 functions exact.
+VSync/VSync2/sbrk carry the same already-documented COP0-read
+register-choice residual class as cache.o/intr.o's landings -- not
+new. One residual deliberately left unfixed and documented rather than
+guessed at: the real object's second `EIntr()` call inside `VSync` is
+a genuine tail call (`j EIntr`, not `jal`) whose return value silently
+becomes `VSync`'s own return on that path, not `_FS_INTC_VB_ON`. Tried
+writing that literally (`return EIntr();`) but the 991111 compiler
+this tree builds against doesn't perform the sibling-call elision
+needed to reproduce the exact bytes -- the same 990721-vs-991111
+sibcall gap already documented for kprintf.o's `serialPutchar` probe
+in [[freesce-re-method]] -- so kept the safer, unambiguously-correct
+`if(flag) EIntr(); return _FS_INTC_VB_ON;` shape instead of committing
+to an unverified behavioral rewrite. Full `make all` builds clean.
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
