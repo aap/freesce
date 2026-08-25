@@ -353,7 +353,7 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
              _iRotateThreadReadyQueue \
-             _iWakeupThread \
+             _iWakeupThread _iSuspendThread \
              intr thread sceSifStopDma \
              deci2 tty padstub eeloadfile cache iopheap \
              filestub glue iopreset tlbfunc tlbtrap \
@@ -407,7 +407,14 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
 # (4 of the 14 "deliberate Milestone 1.5 split" members above) are
 # retired here as a result -- git history has them -- and klib.c
 # re-absorbs the four public names instead.  See klib.c's and intr.c's
-# own header comments.
+# own header comments.  In the other direction: klib.o's own
+# `iSuspendThread` raw slot (-56) renames to `_iSuspendThread` at 2.4,
+# growing the "14 deliberate split" members above to 15 -- thread.o
+# gains a real public iSuspendThread wrapper (a THIRD command alongside
+# WakeupThread/RotateThreadReadyQueue in its shared ring-buffered defer
+# queue, see thread.c's own header comment), so the raw slot moves out
+# to its own tiny member, _iSuspendThread.c, same split as
+# _iWakeupThread.c/_iRotateThreadReadyQueue.c.
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))

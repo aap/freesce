@@ -52,20 +52,21 @@
  * justify _SetAlarm.c/_iSetAlarm.c/_ReleaseAlarm.c/_iReleaseAlarm.c as
  * their own tiny members no longer applies -- those four files are
  * retired (git history has them).  `_InitTLB` (130) is new with no
- * older counterpart at all.  Still open, each blocked on a sibling
- * member's own not-yet-attempted diff-forward pass rather than
- * anything in klib.c itself: (1) Exit/LoadExecPS2/ExecPS2/ExecOSD stay
- * at their 2.0 names/shape -- the real object renames them to
- * _Exit/_LoadExecPS2/_ExecPS2/_ExecOSD (same slots) and hands the
- * public names to exit.o's real SetArg/TerminateLibrary logic, not
- * landed yet. (2) iSuspendThread likewise renames to _iSuspendThread
- * in the real object; thread.o gains the public name (confirmed
- * present in the real thread.o, unlike intr.o) but its real
- * implementation hasn't been reversed. (3) print renames to _print in
- * the real object; its sole current caller (glue.c's print(buf)) has
- * no relocation at all in the real 2.4 glue.o, meaning glue.o's own
- * diff-forward pass changes that call site's shape, not just its
- * callee's name -- not chased yet.
+ * older counterpart at all.  `iSuspendThread` (-56) also renames to
+ * `_iSuspendThread`, same split as `_iWakeupThread`/
+ * `_iRotateThreadReadyQueue` -- moved to its own tiny member,
+ * _iSuspendThread.c, once thread.c grew a real public iSuspendThread
+ * wrapper to own the old name (see thread.c's own header comment).
+ * Still open, blocked on a sibling member's own not-yet-attempted
+ * diff-forward pass rather than anything in klib.c itself:
+ * Exit/LoadExecPS2/ExecPS2/ExecOSD stay at their 2.0 names/shape -- the
+ * real object renames them to _Exit/_LoadExecPS2/_ExecPS2/_ExecOSD
+ * (same slots) and hands the public names to exit.o's real
+ * SetArg/TerminateLibrary logic, not landed yet. print also renames to
+ * _print in the real object; its sole current caller (glue.c's
+ * print(buf)) has no relocation at all in the real 2.4 glue.o, meaning
+ * glue.o's own diff-forward pass changes that call site's shape, not
+ * just its callee's name -- not chased yet.
  *
  * Renamed at 2.0, same slot: Load->LoadExecPS2 (6), Exec->ExecPS2 (7),
  * ForceRead->SetOsdConfigParam2 (110), ForceWrite->GetOsdConfigParam2
@@ -448,13 +449,6 @@ iCancelWakeupThread(int tid)
 
 int
 SuspendThread(int tid)
-{
-	(void)tid;
-	return 0;
-}
-
-int
-iSuspendThread(int tid)
 {
 	(void)tid;
 	return 0;
@@ -1300,12 +1294,6 @@ int
 SuspendThread(int tid)
 {
 	return _fs_sc1(55, (int)tid);
-}
-
-int
-iSuspendThread(int tid)
-{
-	return _fs_sc1(-56, (int)tid);
 }
 
 int

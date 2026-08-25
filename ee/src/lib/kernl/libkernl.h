@@ -181,6 +181,7 @@ int _iEnableDmac(int dmac);
 int _iDisableDmac(int dmac);
 int _iWakeupThread(int tid);
 int _iRotateThreadReadyQueue(int prio);
+int _iSuspendThread(int tid);
 
 /* new at 2.4, no 1.0/2.0 counterpart -- see klib.c's header comment.
  * Not yet called from anywhere in this tree (exit.o will need it). */

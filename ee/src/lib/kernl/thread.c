@@ -16,6 +16,29 @@
  *
  * Reversed from DTL-S12010 libkernl.a(thread.o); built with
  * 2.9-ee-990721 (make kernl-check).
+ *
+ * 2.4 diff-forward (landed): topArg's single pending command slot
+ * (2.0: {cmd,id}, silently overwritten if a second i-context defer
+ * lands before topThread gets scheduled to drain the first) becomes a
+ * 512-entry ring buffer -- {int rdidx; int wridx; struct {u8 cmd, id;}
+ * q[512];}, confirmed via extracted-object diff against the real 2.4
+ * thread.o (.bss grows from 1036B to 2064B, all of it topArg: 8B
+ * header + 512*2B queue = 1032B). topThread now masks-and-advances
+ * rdidx (`& 0x1ff`) to find its slot each wakeup instead of reading
+ * topArg directly; iWakeupThread/iRotateThreadReadyQueue do the same
+ * with wridx to claim a slot before writing cmd/id and signalling --
+ * safe without locking since all three producers only ever run from
+ * interrupt context, which is already serialized on real hardware.
+ * `iSuspendThread` is a brand new third producer/command (cmd 2,
+ * same shape as iWakeupThread including the current-context probe and
+ * _iSuspendThread interrupt-syscall fallback) -- klib.o's own raw
+ * `iSuspendThread` slot (-56) renames to `_iSuspendThread` to make
+ * room for this file's public wrapper, moved to its own tiny member
+ * _iSuspendThread.c (same split as _iWakeupThread.c), see klib.c's own
+ * header comment. InitThread also gains an explicit `topArg.rdidx =
+ * topArg.wridx = 0` before StartThread -- defensive (nothing can reach
+ * the ring before topId goes positive at the very end of a successful
+ * init) but present in the real object, so reproduced as found.
  */
 #include "libkernl.h"
 
@@ -33,32 +56,45 @@ int kprintf(const char *fmt, ...);
 int InitThread(void)                    { return 0; }
 int iWakeupThread(int tid)              { (void)tid; return 0; }
 int iRotateThreadReadyQueue(int prio)   { (void)prio; return 0; }
+int iSuspendThread(int tid)             { (void)tid; return 0; }
 
 #else
 
+struct _fs_topqueS {
+	unsigned char cmd;
+	unsigned char id;
+};
+
 struct _fs_topargS {
-	int cmd;
-	int id;
+	int rdidx;
+	int wridx;
+	struct _fs_topqueS q[512];
 };
 
 static int topId = 0;
 static char stack[1024];
-static struct _fs_topargS topArg;
 static int topSema;
+static struct _fs_topargS topArg;
 
 static void
 topThread(void *arg)
 {
 	struct _fs_topargS *ta = arg;
+	unsigned int idx;
 
 	for (;;) {
 		WaitSema(topSema);
-		switch (ta->cmd) {
+		idx = ta->rdidx & 0x1ff;
+		ta->rdidx = idx + 1;
+		switch (ta->q[idx].cmd) {
 		case 0:
-			WakeupThread(ta->id);
+			WakeupThread(ta->q[idx].id);
 			break;
 		case 1:
-			RotateThreadReadyQueue(ta->id);
+			RotateThreadReadyQueue(ta->q[idx].id);
+			break;
+		case 2:
+			SuspendThread(ta->q[idx].id);
 			break;
 		default:
 			kprintf("## internel error in libkernl.a!\n");
@@ -88,6 +124,8 @@ InitThread(void)
 		tp.initPriority = 0;
 		topId = tid = CreateThread(&tp);
 		if (tid >= 0) {
+			topArg.rdidx = 0;
+			topArg.wridx = 0;
 			StartThread(tid, &topArg);
 			ChangeThreadPriority(GetThreadId(), 1);
 			return topId;
@@ -101,6 +139,7 @@ int
 iWakeupThread(int tid)
 {
 	int cur = _fs_sc1(-47, tid);
+	unsigned int idx;
 
 	if (cur != tid)
 		return _iWakeupThread(tid);
@@ -108,8 +147,10 @@ iWakeupThread(int tid)
 	if ((unsigned int)cur >= 256 || topId == 0)
 		return -1;
 
-	topArg.cmd = 0;
-	topArg.id = cur;
+	idx = topArg.wridx & 0x1ff;
+	topArg.wridx = idx + 1;
+	topArg.q[idx].cmd = 0;
+	topArg.q[idx].id = cur;
 	iSignalSema(topSema);
 	return cur;
 }
@@ -117,13 +158,37 @@ iWakeupThread(int tid)
 int
 iRotateThreadReadyQueue(int prio)
 {
+	unsigned int idx;
+
 	if ((unsigned int)prio >= 128 || topId == 0)
 		return -1;
 
-	topArg.id = prio;
-	topArg.cmd = 1;
+	idx = topArg.wridx & 0x1ff;
+	topArg.wridx = idx + 1;
+	topArg.q[idx].cmd = 1;
+	topArg.q[idx].id = prio;
 	iSignalSema(topSema);
 	return prio;
+}
+
+int
+iSuspendThread(int tid)
+{
+	int cur = _fs_sc1(-47, tid);
+	unsigned int idx;
+
+	if (cur != tid)
+		return _iSuspendThread(tid);
+
+	if ((unsigned int)cur >= 256 || topId == 0)
+		return -1;
+
+	idx = topArg.wridx & 0x1ff;
+	topArg.wridx = idx + 1;
+	topArg.q[idx].cmd = 2;
+	topArg.q[idx].id = cur;
+	iSignalSema(topSema);
+	return cur;
 }
 
 #endif /* FREESCE_SKY_STUBS */
