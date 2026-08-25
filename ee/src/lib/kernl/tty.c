@@ -20,8 +20,14 @@
  *
  * Reconstructed from SCE's tty.o (2.0/DTL-S12010; carryover member,
  * 4/7 functions changed from 1.0 -- see LIBKERNL-PLAN.md's Milestone
- * 1.5 tty.o RESULTS).  Two behaviours worth pointing out because they
- * are not obvious and are deliberate:
+ * 1.5 tty.o RESULTS).  2.4 diff-forward (landed): 6 of 7 functions are
+ * byte-identical to 2.0 (confirmed via extracted-object diff against
+ * /usr/local/sce_24/ee/lib/libkernl.a) -- only sceTtyWrite changed,
+ * same DIntr/EIntr-call swap as cache.o/intr.o's landings, but
+ * unconditional both ways here (no `flag = _fs_eie()` gate at either
+ * vintage, matching 2.0's own unconditional di-loop/ei already).  Two
+ * behaviours worth pointing out because they are not obvious and are
+ * deliberate:
  *
  *   - sceTtyWrite() turns '\n' into "\r\n" but counts the '\r' against the
  *     256-byte packet limit, so a buffer full of newlines transfers only
@@ -269,11 +275,9 @@ sceTtyWrite(const void *buf, unsigned int len)
 	/* 2.0 verifies the disable actually took hold before proceeding
 	 * (di does not take effect until the pipeline drains -- see
 	 * DIntr.c) instead of 1.0's unconditional single `di` (no diei.o
-	 * yet at 1.0); inlined here rather than a DIntr() call, same idiom
-	 * cache.c's SyncDCache/InvalidDCache use. */
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	 * yet at 1.0). 2.4 calls DIntr() directly instead of inlining the
+	 * loop, same swap as cache.c's SyncDCache/InvalidDCache. */
+	DIntr();
 
 	w = (TtyPacket *)UNCACHED(wbuf);
 	ti->busy = 1;
@@ -298,7 +302,7 @@ sceTtyWrite(const void *buf, unsigned int len)
 	w->hdr.len = ti->wlen;
 	if(sceDeci2ReqSend(ti->socket, w->hdr.dest) < 0){
 		ti->busy = 0;
-		__asm__("ei");
+		EIntr();
 		return -1;
 	}
 
@@ -308,7 +312,7 @@ sceTtyWrite(const void *buf, unsigned int len)
 	while(ti->busy)
 		sceDeci2Poll(ti->socket);
 
-	__asm__("ei");
+	EIntr();
 	return nout;
 }
 
