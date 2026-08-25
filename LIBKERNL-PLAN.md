@@ -1173,6 +1173,71 @@ like the four functions above. Recommend tackling
 `_sceFs_Rcv_Intr` before `sceRead`/`sceIoctl`, as its own dedicated
 pass, rather than piecemeal.
 
+### `_sceFs_Rcv_Intr` structural findings (2026-08-25, not yet implemented)
+
+Spent the rest of this session's budget mapping this function's shape
+rather than guessing an implementation -- it is the shared SIF cmd
+handler (fno 0x80000011) for *every* async filestub RPC completion,
+not just reads, so getting it wrong would be a central, hard-to-spot
+bug. Confirmed from the object, not guessed:
+
+- **Entry (a0 = the callback's own data pointer, `&_sif_FsRcv_Data`):**
+  if `_fs_rcv_bufdbl` is set, reads a "which buffer half" selector out
+  of `a0[3]` (offset 12) and saves it to the new `ee_retbuf_sel`
+  (resolving that static's real purpose, guessed at but unconfirmed
+  when first declared); otherwise defaults to half 0. Computes an
+  uncached pointer into the selected 1088B half of `_rcv_data_cmd`
+  (`_rcv_data_cmd + selector*1088`, `| 0x20000000`).
+- **Generic header + copy:** memcpy's the first 16 bytes of that
+  half into a local stack struct: `[0]`=result (negative = error,
+  gates the rest), `[4]`=a switch value, `[8]`=a destination pointer,
+  `[12]`=a length. If result >= 0, does `memcpy(dest_ptr,
+  buffer_half+16, length)` -- this is where the actual read/whatever
+  payload data lands in the CALLER's buffer; `dest_ptr` almost
+  certainly traces back to something `sceRead` (or another async
+  caller) put in its own request, not yet cross-referenced.
+- **25-way jump table** (recovered from `.rodata`'s first 100B via its
+  `R_MIPS_32 .text` relocations, resolving the "mystery jump table"
+  finding from the earlier landing pass), switching on
+  `header[4] - 2`, range-checked to `[0,24]` (so real values `2..26`):
+  - value 2 -> a case doing TWO separate length-prefixed byte copies
+    from two different offsets within the buffer half (likely a
+    struct-plus-name shape, e.g. `sceDread`'s `sce_dirent` --
+    unconfirmed).
+  - value 11 -> an aligned/unaligned dispatch into a straight 32B bulk
+    copy.
+  - value 12 -> a 64B bulk copy done as two 32B chunks (64B is exactly
+    `sizeof(struct sce_stat)` per `sifdev.h` -- strong candidate for
+    `sceGetstat`/`sceChstat`'s real completion, unconfirmed).
+  - values 23/25/26 -> a capped-at-1024-byte length-prefixed `memcpy`
+    (candidate: `sceReadlink`'s bufsize-capped copy, unconfirmed).
+  - every other value (most of the table, including value 2's
+    immediate neighbors and the whole 13-21 run) -> falls straight
+    through to shared cleanup with no extra work -- the generic
+    16B-header memcpy above is already everything these need.
+- **Tail (shared by every case):** if the request's semaphore id in
+  the header was negative (the "queued via `_sceFs_q`" tag every
+  NOWAIT request sets, see `sceLseek`/`sceWrite`'s landing above),
+  scans `_sceFs_q` for the matching entry, clears it (`-1`), and does
+  NOT signal any semaphore (the caller already returned 0 without
+  waiting). Otherwise, presumably `SignalSema`s the real completion
+  semaphore for a synchronous waiter -- this exact tail hasn't been
+  fully traced past the `_sceFs_q` cleanup branch yet.
+- **fno-to-switch-value mapping is NOT yet established** -- nothing
+  observed so far proves `header[4]` equals the original request's
+  `fno` directly (it's a separate field written by the IOP side, so
+  it *could* be a different, filestub-internal completion-shape id
+  that just happens to correlate with fno for the functions checked
+  informally above). Needs cross-referencing against the actual
+  fno each new function sends once those are individually reversed,
+  not assumed from this table alone.
+
+Next step for whoever picks this up: reverse `sceRead` fully first
+(its own request-side fno/payload, not just this handler) since it is
+the known, most complete case (jump value 2) and gives a concrete
+anchor for both `header[8]`'s dest-pointer meaning and the tail's
+semaphore-signal path in a case that's easy to test end-to-end.
+
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
 - SCE's 1.0 C is GOTO-heavy.  sceLseek needed three out-of-line bodies
