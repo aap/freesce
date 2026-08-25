@@ -220,7 +220,12 @@ struct sce_dirent {
  * file I/O
  * ------------------------------------------------------------------------ */
 
-extern int  sceOpen(const char *filename, int flag);
+/* 2.4 gains an optional 3rd (mode) arg for SCE_CREAT, confirmed by
+ * the object's own arg-save-area spill -- see freesce-re-method's
+ * "variadic parameter forces MIPS o32/EABI to spill" entry, which
+ * found the OPPOSITE (no spill) at 2.0, so this is a real vintage
+ * difference, not a re-guess of the same finding. */
+extern int  sceOpen(const char *filename, int flag, ...);
 extern int  sceClose(int fd);
 extern int  sceRead(int fd, void *buf, int nbyte);
 extern int  sceWrite(int fd, const void *buf, int nbyte);

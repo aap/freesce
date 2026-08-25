@@ -85,6 +85,32 @@
  *    _fs_rcv_bufdbl.  High-level logic reversed and believed
  *    correct; not yet byte-exact (115/124 instructions, real
  *    register-allocation delta, not just scheduling).
+ *  - sceClose/sceLseek/sceOpen migrated to the same semaphore/
+ *    completion-sema scheme _sceCallCode established, each with its
+ *    own request-payload shift (path/fd/index fields move from
+ *    offset 4 to 12+): sceClose (fno 1) EXACT logic, only a register-
+ *    scheduling residual (96/96 instructions). sceLseek (fno 4) adds
+ *    a real new piece: an SCE_NOWAIT (iob->flag&0x8000) request is
+ *    registered into the new 32-slot _sceFs_q async-completion queue
+ *    (own _fs_fsq_semid lock) instead of being waited on, returning 0
+ *    immediately (140/142 instructions). sceOpen (fno 0) gains an
+ *    optional 3rd `mode` arg (sifdev.h updated to `...`) and masks
+ *    the wire flag with 0x6fffffff, not 2.0's 0x0fffffff (confirmed
+ *    from the object's mask constant); iob->flag/fd updates after the
+ *    RPC move under the separate _fs_iob_semid lock, not the general
+ *    one already released by then.  sceOpen's own residual (170/162
+ *    instructions) is NOT just scheduling: this compiler's `...`
+ *    prologue spills 6 GPRs + 4 FPRs, but the reference spills only
+ *    6 GPRs (and reads back just one) -- tried plain fixed-arity and
+ *    K&R-style definitions too, neither reproduces the GPR-only
+ *    shape, so kept the ISO `...`+va_arg form (behaviorally correct,
+ *    matches the one register the reference actually reads) and
+ *    accepted the residual.
+ *  - Found _sceFs_q's real shape (32 x -1 int array, guarded by
+ *    _fs_fsq_semid) and _fswildcard's real type (a `const char *`
+ *    into .rodata, same "...." string as eeloadfile.o's _lf_wild --
+ *    confirmed via .rel.data, not guessed) while landing sceLseek;
+ *    both were placeholder/wrong-typed statics before this pass.
  *
  * NOT YET DONE (tracked in LIBKERNL-PLAN.md, not guessed at here):
  *  - _sceFs_Rcv_Intr (900B) and _sceFs_Poff_Intr (44B) are empty
@@ -92,20 +118,26 @@
  *    logic (the async I/O completion callbacks _sceCallCode/sceFsInit
  *    already assume exist) is unreversed.
  *  - scePowerOffHandler is entirely unwritten.
- *  - sceOpen/sceClose/sceLseek/sceRead/sceWrite/sceIoctl are still
- *    their 2.0 bodies verbatim (down to still using the 2.0-only
- *    _rcv_data/_intr_data buffers kept at the end of the statics
- *    block for them) -- not migrated to the semaphore/double-buffer
- *    scheme sceFsInit above now expects.
+ *  - sceRead/sceWrite/sceIoctl are still their 2.0 bodies verbatim
+ *    (down to still using the 2.0-only _rcv_data/_intr_data buffers
+ *    kept at the end of the statics block for them) -- not migrated.
+ *    These three are also exactly the functions (along with sceFsInit
+ *    above and _sceFs_Rcv_Intr/scePowerOffHandler) where the 2.4.2
+ *    reference disc (see ps2-sdk-242-disc-found memory note) differs
+ *    in size from the /usr/local/sce_24 reference this file has been
+ *    built against -- worth a direct 2.4.2 comparison when reversing
+ *    these, not just sce_24.
  *  - 15 more brand-new functions (sceMkdir, sceFormat, sceAddDrv,
  *    sceDopen, sceDclose, sceDread, sceGetstat, sceChstat, sceRename,
  *    sceSync, sceMount, sceLseek64, sceDevctl, sceSymlink,
  *    sceReadlink, sceIoctl2) are entirely unwritten; all already have
  *    real signatures in sifdev.h.
- *  - .rodata (109B, presumably format-ish strings or a jump/dispatch
- *    table for the many new functions) and the remaining .bss
- *    layout are consequently still unresolved.
+ *  - .rodata (104B still unaccounted, down from 109B once
+ *    _fswildcard's own "...." string was placed): looks like a
+ *    26-entry table of .text pointers (a dispatch/jump table), not
+ *    yet traced to a consumer.
  */
+#include <stdarg.h>
 #include "libkernl.h"
 #include "sifdev.h"
 
@@ -140,12 +172,16 @@ extern void *memset(void *, int, u_int);
 extern char __ps2_klibinfo__[];
 
 /* New at 2.4, global (SCE's real name from the object's retained local
- * symbol table -- the ONLY non-static datum in this member): a 128B
- * .data structure at offset 0, layout not yet reversed (needs
- * _sceFs_Rcv_Intr, not done yet -- see LIBKERNL-PLAN.md). Sized as an
- * opaque byte array for now so every static declared after it lands
- * at its correct real .data offset. */
-u_char _sceFs_q[128] = {0};
+ * symbol table -- the ONLY non-static datum in this member): a
+ * 32-entry async-completion queue, guarded by _fs_fsq_semid.  Every
+ * slot inits to -1 (confirmed via the object's raw .data bytes, not
+ * guessed); a slot holding a semaphore id means "this NOWAIT request
+ * hasn't been reaped yet".  sceLseek is the first reversed function
+ * to touch it -- reap/consumer side not yet found. */
+u_int _sceFs_q[32] = {
+	-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+	-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+};
 /* "return buffer selector" -- toggles which half of _rcv_data_cmd's
  * double buffer is live; read/written where the two halves are
  * actually used, not yet reversed. */
@@ -155,7 +191,11 @@ static u_int _fs_rcv_bufdbl = 0;	/* .data+0x88, sceFsInit's own name */
 static int _fs_semid = -1;		/* .data+0x8c */
 static int _fs_iob_semid = -1;		/* .data+0x90 */
 static int _fs_fsq_semid = -1;		/* .data+0x94 */
-static u_int _fswildcard = 0;		/* .data+0x98, purpose not yet reversed */
+/* A `const char *` pointer into .rodata (confirmed via the object's
+ * .rel.data: R_MIPS_32 .rodata at this offset, exact same shape as
+ * eeloadfile.o's _lf_wild), not a plain flag -- points at the same
+ * "...." wildcard string this session already found there. */
+static const char *_fswildcard = "....";	/* .data+0x98 */
 
 /* 3136B at 2.4 (grown from 2.0's 1028): confirmed via the object's own
  * .bss layout -- _rcv_data_rpc sits right after it at offset 0xc80.
@@ -431,94 +471,221 @@ _sceFs_Poff_Intr(void *a, void *b)
 {
 }
 
+/* Migrated to the semaphore/completion-sema scheme; also gains an
+ * optional 3rd (mode) arg -- see sifdev.h's declaration comment.
+ * Request payload grows to [12..15]=flag&0x6fffffff (was &0x0fffffff
+ * -- 2.4 keeps bits 0x60000000, confirmed from the object's mask
+ * constant, not guessed), [16..19]=mode, [20...]=path (cap still
+ * 1023B+NUL), then a trailing [+0]=iob index word right after the
+ * path buffer.  iob->flag/iob->fd updates after the RPC returns are
+ * under a SEPARATE _fs_iob_semid lock (not the general _fs_semid,
+ * already released by then) -- same lock new_iob/get_iob use, since
+ * this is really an iob-table write, not part of the RPC-call
+ * critical section. */
 int
-sceOpen(const char *path, int flag)
+sceOpen(const char *path, int flag, ...)
 {
 	u_int *sd = (u_int *)_send_data;
 	struct Iob *iob;
-	int r, i;
+	struct SemaParam sp;
+	va_list ap;
+	int mode, r, i, id, reply, index;
 
+	va_start(ap, flag);
+	mode = va_arg(ap, int);
+	va_end(ap);
+	_sceFsWaitS();
 	if (_fs_init == 0)
 		sceFsInit();
-	if (_fs_version() != 0)
+	if (_fs_version() != 0) {
+		_sceFsSigSema();
 		return -SCE_EVERSIONMISS;
+	}
 	iob = new_iob();
-	if (iob == 0)
+	if (iob == 0) {
+		_sceFsSigSema();
 		return -SCE_ENODEV;
+	}
 	i = 0;
-	_send_data[4] = path[0];
+	_send_data[20] = path[0];
 	if (path[0] != 0) {
 		do {
 			i++;
 			if (i >= 1024)
 				break;
-			_send_data[4 + i] = path[i];
+			_send_data[20 + i] = path[i];
 		} while (path[i] != 0);
 	}
 	if (i == 1024) {
 		i = 1023;
-		_send_data[1027] = 0;
+		_send_data[1043] = 0;
 	}
-	sd[0] = (u_int)flag & 0x0fffffff;
-	r = sceSifCallRpc(&_cd, 0, 0, _send_data, i + 5, _rcv_data, 4, 0, 0);
-	if (r < 0)
-		return -1;
-	if (_rcv_data[0] < 0) {
+	index = iob - _iob;
+	sd[3] = flag & 0x6fffffff;
+	sd[4] = mode;
+	*(u_int *)&_send_data[1044] = index;
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[1] = (u_int)&reply;
+	sd[0] = id;
+	sd[2] = 4;
+	r = sceSifCallRpc(&_cd, 0, 0, _send_data, 1048, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		DeleteSema(id);
+		_sceFsSigSema();
+		return -11;
+	}
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) == 0) {
+		DeleteSema(id);
+		return -11;
+	}
+	WaitSema(id);
+	DeleteSema(id);
+	if (reply < 0) {
+		WaitSema(_fs_iob_semid);
 		iob->flag = 0;
-		return _rcv_data[0];
+		SignalSema(_fs_iob_semid);
+		return reply;
 	}
-	iob->fd = _rcv_data[0];
-	iob->flag |= (u_int)flag;
-	return (int)(iob - _iob);
+	WaitSema(_fs_iob_semid);
+	iob->flag |= flag;
+	iob->fd = reply;
+	SignalSema(_fs_iob_semid);
+	return index;
 }
 
+/* Migrated to the semaphore/completion-sema scheme: the fno=1 request
+ * grows from 2.0's [12..15]=fd alone to [12..15]=fd, [16..19]=iob
+ * index (iob - _iob, so 16 * index == sizeof(struct Iob)).  Locks
+ * _fs_semid for the whole call, but releases it (and marks
+ * iob->flag=0) right after the RPC call returns, before waiting on
+ * the fresh per-call completion semaphore -- same shape _sceCallCode
+ * already established.  Final return value clamps a non-negative
+ * reply to plain 0, confirmed from the object (slt+movn), not a
+ * guess. */
 int
 sceClose(int fd)
 {
 	u_int *sd = (u_int *)_send_data;
 	struct Iob *iob = get_iob(fd);
-	int r;
+	struct SemaParam sp;
+	int r, id, reply;
 
-	if (_fs_init == 0)
+	_sceFsWaitS();
+	if (_fs_init == 0) {
+		_sceFsSigSema();
 		return -1;
-	if (iob == 0)
+	}
+	if (iob == 0 || iob->flag == 0) {
+		_sceFsSigSema();
 		return -SCE_EBADF;
-	if (iob->flag == 0)
-		return -SCE_EBADF;
-	sd[0] = iob->fd;
-	r = sceSifCallRpc(&_cd, 1, 0, _send_data, 4, _rcv_data, 4, 0, 0);
-	if (r < 0)
-		return -1;
+	}
+	sd[3] = iob->fd;
+	sd[4] = iob - _iob;
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[0] = id;
+	sd[1] = (u_int)&reply;
+	sd[2] = 4;
+	r = sceSifCallRpc(&_cd, 1, 0, _send_data, 20, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		DeleteSema(id);
+		_sceFsSigSema();
+		return -11;
+	}
 	iob->flag = 0;
-	return _rcv_data[0];
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) != 0) {
+		WaitSema(id);
+		DeleteSema(id);
+		return reply >= 0 ? 0 : reply;
+	}
+	DeleteSema(id);
+	return -11;
 }
 
+/* Migrated to the semaphore/completion-sema scheme, same shape as
+ * sceClose above, plus one new piece: when the caller's iob is
+ * SCE_NOWAIT (flag&0x8000), the request is registered in the new
+ * 32-slot _sceFs_q async-completion queue (guarded by its own
+ * _fs_fsq_semid, separate from the general _fs_semid) instead of
+ * being waited on -- confirmed via the object: slot 0 is checked as
+ * a fast path before the general 32-slot scan, and a queued
+ * request's _send_data[0] (the completion semaphore id) is negated
+ * in place, presumably the tag the IOP/interrupt side uses to tell a
+ * queued request apart from a plain synchronous one.  A NOWAIT call
+ * returns 0 immediately after dispatch, without waiting on its own
+ * completion semaphore at all (the queue is the only place that
+ * semaphore id is now recorded). */
 int
 sceLseek(int fd, int offset, int base)
 {
 	u_int *sd = (u_int *)_send_data;
 	struct Iob *iob = get_iob(fd);
-	int r;
+	struct SemaParam sp;
+	u_int flag;
+	int r, id, reply, i;
 
-	if (_fs_init == 0)
+	_sceFsWaitS();
+	if (_fs_init == 0) {
+		_sceFsSigSema();
 		return -1;
-	if (iob == 0)
-		return -SCE_EBADF;
-	if (iob->flag == 0)
-		return -SCE_EBADF;
-	sd[0] = iob->fd;
-	sd[1] = offset;
-	sd[2] = base;
-	r = sceSifCallRpc(&_cd, 4, (u_char)((uint64_t)iob->flag >> 8) >> 7,
-	                  _send_data, 12, _rcv_data, 4, 0, 0);
-	if (r < 0)
-		return -1;
-	{
-		u_int f = iob->flag & 0x8000;
-		if (f != 0)
-			return f;
 	}
-	return _rcv_data[0];
+	if (iob == 0 || (flag = iob->flag) == 0) {
+		_sceFsSigSema();
+		return -SCE_EBADF;
+	}
+	sd[3] = iob->fd;
+	sd[4] = offset;
+	sd[5] = base;
+	sd[6] = iob - _iob;
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[2] = 4;
+	sd[1] = (u_int)&reply;
+	sd[0] = id;
+	if (flag & 0x8000) {
+		_sceFsIobSemaMK();
+		WaitSema(_fs_fsq_semid);
+		if (_sceFs_q[0] == -1) {
+			_sceFs_q[0] = id;
+			sd[0] = -id;
+		} else {
+			for (i = 1; i < 32; i++) {
+				if (_sceFs_q[i] == -1) {
+					_sceFs_q[i] = sd[0];
+					sd[0] = -sd[0];
+					break;
+				}
+			}
+		}
+		SignalSema(_fs_fsq_semid);
+	}
+	r = sceSifCallRpc(&_cd, 4, 0, _send_data, 28, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		DeleteSema(id);
+		_sceFsSigSema();
+		return -11;
+	}
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) != 0) {
+		if (flag & 0x8000) {
+			DeleteSema(id);
+			return 0;
+		}
+		WaitSema(id);
+		DeleteSema(id);
+		return reply;
+	}
+	DeleteSema(id);
+	return -11;
 }
 
 static void
