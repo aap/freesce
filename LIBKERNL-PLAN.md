@@ -157,7 +157,11 @@ method, decisions.  Update as members land.
   the `__ps2_klibinfo__` version blob corrected to "PsIIlibkernl2540"
   (not "...2000"). klib.o is NOT fully 2.4-landed yet -- see "Progress,
   2026-08-25: klib.o's first real 2.4 work" below for what's still
-  open and why. See "Work order" below for the rest of the milestone.
+  open and why. `thread.o` landed the same day (a690dd5): topArg's
+  single-slot defer command becomes a 512-entry ring buffer, and gains
+  a brand new third producer, `iSuspendThread` -- see "Progress,
+  2026-08-25: thread.o's ring-buffered defer queue" below. See "Work
+  order" below for the rest of the milestone.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -497,6 +501,15 @@ corrected from 10 above):** `klib.o`, `glue.o`, `thread.o`, `deci2.o`,
 `eeloadfile.o` (moved up from the wrongly-scoped "free" list above) --
 same treatment each already got for the 1.0-to-2.0 step, diffed one
 step further forward against the 2.4 reference instead.
+2026-08-25: `klib.o` PARTIALLY landed (66acf51, see "Progress,
+2026-08-25: klib.o's first real 2.4 work" below -- alarm renumbering
+and `_InitTLB` done, three renames still open, coupled to exit.o/
+thread.o/glue.o). `thread.o` LANDED (a690dd5, see "Progress,
+2026-08-25: thread.o's ring-buffered defer queue" below). `intr.o`
+partially affected by the klib.o pass (SetAlarm-family removed) but
+not itself diff-forwarded yet -- still needs `QueryIntrContext` and a
+full check of `EnableIntc`/`DisableIntc`/`EnableDmac`/`DisableDmac`'s
+own internal logic for other 2.4 changes.
 
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
@@ -612,6 +625,59 @@ no current second definition) or silently drop a still-live public
 API name with nothing replacing it -- same tradeoff exit.o's own
 non-landing already established as unacceptable. Left as-is,
 documented, for whoever picks up exit.o/thread.o/glue.o next.
+
+## Progress, 2026-08-25: thread.o's ring-buffered defer queue
+
+Landed on `sdk-2.4` (a690dd5), same session as klib.o's partial pass
+above -- picked next because it directly resolved that pass's
+`iSuspendThread` finding. Confirmed via extracted-object diff against
+the real 2.4 thread.o: a genuine redesign, not a rename pass.
+
+2.0's `topArg` is a single pending `{cmd, id}` slot -- a real bug/
+limitation, silently overwritten if a second interrupt-context defer
+(`iWakeupThread`/`iRotateThreadReadyQueue`) lands before `topThread`
+gets scheduled to drain the first. 2.4 replaces it with a 512-entry
+ring buffer: `{int rdidx; int wridx; struct {u8 cmd, id;} q[512];}`
+(`.bss` grows from 1036B to 2064B -- confirmed via `readelf -S`/`nm`
+address-gap analysis before writing any source, then confirmed
+byte-exact once the struct matched). `topThread` masks-and-advances
+`rdidx` (`& 0x1ff`) each wakeup to find its slot instead of reading
+`topArg` directly; the three producers (`iWakeupThread`/
+`iRotateThreadReadyQueue`/new `iSuspendThread`) claim a slot via
+`wridx` the same way before writing `cmd`/`id` and signalling -- safe
+without locking since all three only ever run from interrupt context,
+already serialized on real hardware (no new synchronization primitive
+needed, confirmed no new external relocations in any of the three).
+
+**`iSuspendThread`** is the brand new third producer (cmd 2), same
+shape as `iWakeupThread` including the current-context probe (raw
+syscall -47) and interrupt-syscall fallback (`_iSuspendThread`, -56 --
+same slot klib.o's own `iSuspendThread` used to own, confirmed via the
+klib.o pass above). Resolves that pass's open finding: klib.o's raw
+slot renames to `_iSuspendThread`, moved to its own tiny member
+`_iSuspendThread.c`, same split as `_iWakeupThread.c`/
+`_iRotateThreadReadyQueue.c` (now 3 of a kind). Old public
+`iSuspendThread` removed from klib.c.
+
+Verified via `scripts/memberdiff.py`: `.data`/`.rodata`/`.bss` all
+byte-exact (4B/34B/2064B). `topThread` and `iRotateThreadReadyQueue`
+land fully **EXACT** -- the struct-layout change was the entire real
+content delta; the dispatch/enqueue shape itself (the `switch`,
+the "if(success){...}" guard idiom) carries over unchanged from the
+already-landed 2.0 source, confirmed by matching "Milestone 1.5 intr.o
++ thread.o RESULTS" below verbatim. `InitThread` hits the reference's
+exact instruction count (54/54) with the SAME register/branch-layout
+residual 2.0 already had (reference puts the success path as a forward
+branch target and the failure path as the fallthrough; our C's natural
+"if (success) {...}" idiom compiles the opposite way around -- present
+at 2.0 too, not a new gap). `iWakeupThread`/`iSuspendThread` both carry
+the SAME already-documented `_fs_sc1()` clobber-conservatism gap
+`iWakeupThread` already had at 2.0 (gcc can't prove the raw syscall's
+inline asm leaves `$a0`/tid unclobbered, so it saves a defensive copy
+the reference's hand-tuned trust in the real syscall ABI doesn't need)
+-- not a new issue, same shared-helper tradeoff already accepted
+there, left untouched for the same reason (fixing `_fs_sc1` risks every
+other already-landed byte-exact caller). Full `make all` builds clean.
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
