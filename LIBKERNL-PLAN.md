@@ -593,18 +593,19 @@ sceDevctl/sceSymlink/sceReadlink/sceIoctl2) are entirely unwritten.
 This is a multi-session member; treat it as its own standalone task
 going forward rather than bundled with the other, much smaller,
 diff-forward members in this bucket. **Continued same session
-(79df6db, bf98f31):** sceClose/sceLseek/sceOpen/sceWrite all migrated
-too -- see "Progress, 2026-08-25 (continued): sceClose/sceLseek/
-sceOpen/sceWrite migrated" below. sceRead/sceIoctl are next but turn
-out to need `_sceFs_Rcv_Intr` understood first (real new cmd-handling
-logic in sceIoctl, not just a payload reshuffle) -- recommended as its
-own dedicated pass. A real SDK 2.4.2 disc was also found this session
-(`/u/aap/lib/ps2`, see [[ps2-sdk-242-disc-found]]); filestub.o's
-39 functions match it in name and 34/39 in byte size against the
-`sce_24` reference this file has been built against, so continuing
-against `sce_24` is safe except for the 5 functions that differ
-(sceFsInit/sceRead/sceIoctl/scePowerOffHandler/_sceFs_Rcv_Intr --
-exactly the ones not yet landed). `iopheap.o`
+(79df6db, bf98f31, 9f661d8, f7d7fa3):** sceClose/sceLseek/sceOpen/
+sceWrite/sceRead/sceIoctl all migrated too, plus `_sceFs_Rcv_Intr`'s
+structure (1 of 5 completion shapes confirmed) -- **`.data` and `.bss`
+are now both fully byte-exact**, completing all 12 of the original 2.0
+functions' migration. See "Progress, 2026-08-25 (continued...)"
+sections below for the full per-function writeup. A real SDK 2.4.2
+disc was also found this session (`/u/aap/lib/ps2`, see
+[[ps2-sdk-242-disc-found]]); filestub.o's 39 functions match it in
+name and 34/39 in byte size against the `sce_24` reference this file
+has been built against, so continuing against `sce_24` is safe except
+for `scePowerOffHandler`/`_sceFs_Rcv_Intr` (both still open) --
+`sceFsInit`/`sceRead`/`sceIoctl` were the other 3 flagged functions
+and are now landed against `sce_24` without incident. `iopheap.o`
 LANDED (9f95c54): real API growth, 4 functions -> 11. sceSifInitIopHeap/
 sceSifAllocIopHeap byte-identical to 2.0, untouched. sceSifFreeIopHeap's
 logic moves into new, more general sceSifFreeSysMemory (fno 2, same as
@@ -1200,34 +1201,53 @@ mappings noted in the structural-findings section above still stand:
 selector 12's 64B bulk copy matching `sizeof(struct sce_stat)` is the
 strongest lead for a future session picking this back up.
 
-**Session tally so far:** klib.o (partial), thread.o, intr.o, cache.o,
-tty.o, glue.o, sifcmd.o, kprintf.o, sifrpc.o (mostly), iopheap.o,
+## Progress, 2026-08-25 (continued further still): sceIoctl -- MILESTONE, .data+.bss both EXACT
+
+Landed `sceIoctl` (fno 5, commit f7d7fa3), completing the migration of
+all 12 of `filestub.o`'s original 2.0 functions to their real 2.4
+shape. Real new cmd handling, not just a payload reshuffle: cmd 1 (was
+`SCE_FS_EXECUTING` via `sceSifCheckStatRpc`) is now a purely local
+check -- scans `_sceFs_q` for any pending (non -1) entry under
+`_fs_fsq_semid`, confirming the earlier guess that the whole NOWAIT/
+queue infrastructure replaced the old IOP round-trip for this query
+too. cmd 2/3 are new: a word (cmd 2) or doubleword (cmd 3) read of the
+same field at offset 16 into the currently-selected `_rcv_data_cmd`
+half via `ee_retbuf_sel` -- likely a last-transfer size query at two
+widths, matching `sceLseek64`'s probable need for a 64-bit variant.
+Every other cmd (0 included) is a general passthrough: if `arg` is
+non-NULL, a fixed 1024 bytes are copied from it into the request
+(confirmed from the object: always exactly 1024, not sized to
+whatever the specific cmd actually needs). No NOWAIT path at all --
+ioctls are always synchronous. 202/222 instructions, same
+register-scheduling residual class as everything else this session.
+
+**`.data` (156B) and `.bss` (6144B) are now both fully byte-exact.**
+`_rcv_data` (2.0's last leftover buffer) and the now-dead
+`sceSifCheckStatRpc` extern are removed. The file's sprawling
+incremental header comment was consolidated into a single milestone
+summary pointing back here for detail, rather than continuing to grow
+unboundedly.
+
+**Session tally:** klib.o (partial), thread.o, intr.o, cache.o, tty.o,
+glue.o, sifcmd.o, kprintf.o, sifrpc.o (mostly), iopheap.o,
 eeloadfile.o (mostly), iopreset.o (partial), deci2.o (free) all landed
 per the earlier progress notes; `filestub.o` (large, ongoing) now has
-`.data` fully EXACT, the semaphore layer, `_sceCallCode`, `new_iob`/
-`get_iob`, `sceFsInit`, `sceClose`/`sceLseek`/`sceOpen`/`sceWrite`/
-`sceRead` all landed, and `_sceFs_Rcv_Intr`'s structure understood with
-1 of 5 completion shapes confirmed. Twenty commits total this session
-across `freesce_24` and `docs`. Remaining in `filestub.o`: `sceIoctl`
-(needs its own new-cmd-handling logic traced), `scePowerOffHandler`/
-`_sceFs_Poff_Intr` (entirely unstarted), `_sceFs_Rcv_Intr`'s 4
-remaining switch cases, and 15 brand-new functions (all already have
-real `sifdev.h` signatures). Remaining Milestone 2 carryover bucket
-beyond `filestub.o`: `tlbfunc.o` (re-scoped, real restructuring),
+all 12 original functions plus every new piece of core infrastructure
+they route through (the semaphore layer, `_sceCallCode`, the 32-slot
+`_sceFs_q` NOWAIT queue, `_sceFs_Rcv_Intr`'s confirmed structure) fully
+landed, with `.data`+`.bss` both EXACT. Twenty-two commits total this
+session across `freesce_24` and `docs`. Remaining in `filestub.o`:
+`scePowerOffHandler`/`_sceFs_Poff_Intr` (entirely unstarted),
+`_sceFs_Rcv_Intr`'s 4 remaining switch cases, and 16 brand-new
+functions (sceMkdir/sceFormat/sceAddDrv/sceDopen/sceDclose/sceDread/
+sceGetstat/sceChstat/sceRename/sceSync/sceMount/sceLseek64/sceDevctl/
+sceSymlink/sceReadlink/sceIoctl2 -- all already have real `sifdev.h`
+signatures). `.rodata`'s 104B jump table is understood but its bytes
+aren't emitted by any C construct yet, so `.rodata` itself is still
+not byte-exact. Remaining Milestone 2 carryover bucket beyond
+`filestub.o`: `tlbfunc.o` (re-scoped, real restructuring),
 `diei.o`/`initsys.o` (from-scratch), and `exit.o` (still coupled to
 `klib.o`'s own remaining Exit-family rename).
-
-**Still open, now more precisely scoped:** `sceIoctl` and `sceRead`
-turn out to be a much deeper task than the functions above -- partial
-disassembly of `sceIoctl` found real NEW cmd handling (cmd==2 reads a
-size out of the double-buffer via `ee_retbuf_sel`, a `.data` read at
-offset 0 compared against cmd for a path not yet understood,
-`sceSifCheckStatRpc` is gone entirely, replaced by direct inline data
-inspection) that depends on understanding `_sceFs_Rcv_Intr`'s 900B
-completion-handler body first, not just a payload-offset reshuffle
-like the four functions above. Recommend tackling
-`_sceFs_Rcv_Intr` before `sceRead`/`sceIoctl`, as its own dedicated
-pass, rather than piecemeal.
 
 ### `_sceFs_Rcv_Intr` structural findings (2026-08-25, not yet implemented)
 
