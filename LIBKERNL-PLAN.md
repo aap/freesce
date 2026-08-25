@@ -160,8 +160,14 @@ method, decisions.  Update as members land.
   open and why. `thread.o` landed the same day (a690dd5): topArg's
   single-slot defer command becomes a 512-entry ring buffer, and gains
   a brand new third producer, `iSuspendThread` -- see "Progress,
-  2026-08-25: thread.o's ring-buffered defer queue" below. See "Work
-  order" below for the rest of the milestone.
+  2026-08-25: thread.o's ring-buffered defer queue" below. `intr.o`
+  landed the same day too (dc20fb7): new `QueryIntrContext`, and
+  EnableIntc/DisableIntc/EnableDmac/DisableDmac's inlined di/sync.p
+  spin-loop replaced by calls to the already-existing DIntr()/EIntr()
+  -- see "Progress, 2026-08-25: intr.o's QueryIntrContext + DIntr/EIntr
+  factor-out" below, including a real methodology finding (the real
+  2.4 compiler beats the 990721 parity one for this new-at-2.4
+  content). See "Work order" below for the rest of the milestone.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -506,10 +512,11 @@ step further forward against the 2.4 reference instead.
 and `_InitTLB` done, three renames still open, coupled to exit.o/
 thread.o/glue.o). `thread.o` LANDED (a690dd5, see "Progress,
 2026-08-25: thread.o's ring-buffered defer queue" below). `intr.o`
-partially affected by the klib.o pass (SetAlarm-family removed) but
-not itself diff-forwarded yet -- still needs `QueryIntrContext` and a
-full check of `EnableIntc`/`DisableIntc`/`EnableDmac`/`DisableDmac`'s
-own internal logic for other 2.4 changes.
+LANDED (dc20fb7, see "Progress, 2026-08-25: intr.o's QueryIntrContext
++ DIntr/EIntr factor-out" below): SetAlarm-family removal (from the
+klib.o pass), new `QueryIntrContext`, and EnableIntc/DisableIntc/
+EnableDmac/DisableDmac's inlined di/sync.p loop replaced by DIntr()/
+EIntr() calls.
 
 ## Progress and a third correction (2026-08-24, session 2 continued)
 
@@ -678,6 +685,50 @@ the reference's hand-tuned trust in the real syscall ABI doesn't need)
 -- not a new issue, same shared-helper tradeoff already accepted
 there, left untouched for the same reason (fixing `_fs_sc1` risks every
 other already-landed byte-exact caller). Full `make all` builds clean.
+
+## Progress, 2026-08-25: intr.o's QueryIntrContext + DIntr/EIntr factor-out
+
+Third member this session, same day as klib.o's partial pass and
+thread.o. Confirmed via extracted-object diff against the real 2.4
+intr.o:
+
+- **New: `QueryIntrContext`** (already declared in eekernel.h, first
+  function in the object). Reads COP0 Status, returns whether
+  Status.IE (bit 0) is clear -- 4-instruction body (`mfc0; xori; jr;
+  andi` in the delay slot), no prior art anywhere in the tree.
+- **EnableIntc/DisableIntc/EnableDmac/DisableDmac grow by one
+  instruction each** (100B -> 104B): the inlined `di\n\tsync.p`-spin-
+  loop and bare `ei` are replaced by calls to the already-existing
+  `DIntr()`/`EIntr()` (`DIntr.c`/`EIntr.c`, already in `KERNLFUNCS` for
+  other callers, confirmed their C already implements the exact same
+  `_fs_eie()`-gated spin loop). The `flag = _fs_eie(); if (flag) ...`
+  gate structure itself is untouched -- only the two inlined asm blocks
+  become `jal`s. The six i-variants are unchanged (same 32B/8-
+  instruction shape at both vintages, confirmed via size match).
+
+**Methodology finding, useful for the rest of Milestone 2:** verified
+against the REAL SDK-2.4 compiler (`/usr/local/sce_24/ee/gcc/bin/
+ee-gcc`, 2.96-ee-001003-1 -- native on this host, see
+[[ps2-re-objdump-works-on-host]] for the `-B<scratchdir>` `as`/`ld`
+fix needed), not the 990721 parity compiler `memberdiff.py` defaults
+to. Under 990721, the four wrappers scored a messy "ratio 0.50" (heavy
+register reordering, hard to read as a real problem or not) --
+switching to the vintage-matched compiler for this **new-at-2.4**
+content (not a carryover) dropped that to a clean 24/26-instruction
+match with exactly two understood residual classes: a COP0-read
+register-choice residual (this exact file's own 2.0 landing already
+tried bundling the `mfc0`+mask into one atomic asm block and reverted
+because it made things worse -- see "Milestone 1.5 intr.o + thread.o
+RESULTS" above; not re-attempted) and one `beqz`-vs-`beqzl` branch-form
+choice tied to delay-slot-fill scheduling. `QueryIntrContext` itself
+and all four i-variants land fully **EXACT** under the 2.4 compiler.
+Same principle SDK24-PLAN.md's own "use the archive's own vintage
+compiler only for content that actually changed" note already
+established for graph001/graph002 and alarm.o/libosd.o -- worth
+reaching for by default whenever a Milestone 2 member's diff turns out
+to be genuinely new content rather than a reshuffled carryover. Full
+`make all` (via freesce's own default toolchain, unaffected by which
+compiler was used for verification) builds clean.
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
