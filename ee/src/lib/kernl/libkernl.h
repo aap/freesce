@@ -166,21 +166,25 @@ _fs_eie(void)
 #define _FS_INTC_VB_ON	0x00000004
 
 /* raw kernel entries, called by the wrappers that bracket them with
- * DIntr/EIntr */
+ * DIntr/EIntr.  _SetAlarm/_ReleaseAlarm/_iSetAlarm/_iReleaseAlarm are
+ * NOT here any more as of 2.4: their DIntr/EIntr-bracketed wrapper in
+ * intr.c is gone at 2.4 (confirmed absent from the real intr.o), so
+ * SetAlarm/ReleaseAlarm/iSetAlarm/iReleaseAlarm are plain raw slots
+ * living directly in klib.o now, renumbered -- see klib.c. */
 int _EnableIntc(int intc);
 int _DisableIntc(int intc);
 int _EnableDmac(int dmac);
 int _DisableDmac(int dmac);
-int _SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg);
-int _ReleaseAlarm(int id);
 int _iEnableIntc(int intc);
 int _iDisableIntc(int intc);
 int _iEnableDmac(int dmac);
 int _iDisableDmac(int dmac);
-int _iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg);
-int _iReleaseAlarm(int id);
 int _iWakeupThread(int tid);
 int _iRotateThreadReadyQueue(int prio);
+
+/* new at 2.4, no 1.0/2.0 counterpart -- see klib.c's header comment.
+ * Not yet called from anywhere in this tree (exit.o will need it). */
+void _InitTLB(void);
 
 /* Top of the heap the kernel gave us; sbrk() may not pass it. */
 void *EndOfHeap(void);

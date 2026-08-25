@@ -15,6 +15,19 @@
  *
  * Reversed from DTL-S12010 libkernl.a(intr.o); built with
  * 2.9-ee-990721 (make kernl-check).
+ *
+ * PARTIAL 2.4 diff-forward: SetAlarm/ReleaseAlarm/iSetAlarm/
+ * iReleaseAlarm dropped from this file -- confirmed absent from the
+ * real 2.4 intr.o (extracted-object diff against
+ * /usr/local/sce_24/ee/lib/libkernl.a), moved back into klib.o's own
+ * raw table under new syscall numbers, see klib.c's header comment.
+ * EnableIntc/DisableIntc/EnableDmac/DisableDmac and their i-variants
+ * are still here, confirmed present in the real 2.4 intr.o under the
+ * same names -- but not yet diffed for internal changes, and the real
+ * 2.4 intr.o also gains a new function, QueryIntrContext, not
+ * implemented here yet (no prior art anywhere in this tree; real logic
+ * not yet reversed). intr.o is not fully 2.4-diffed, just missing the
+ * four retired functions.
  */
 #include "libkernl.h"
 
@@ -30,28 +43,10 @@ int DisableIntc(int intc)  { (void)intc; return 0; }
 int EnableDmac(int dmac)   { (void)dmac; return 0; }
 int DisableDmac(int dmac)  { (void)dmac; return 0; }
 
-int
-SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	(void)time; (void)handler; (void)arg;
-	return 0;
-}
-
-int ReleaseAlarm(int id)   { (void)id; return 0; }
-
 int iEnableIntc(int intc)  { (void)intc; return 0; }
 int iDisableIntc(int intc) { (void)intc; return 0; }
 int iEnableDmac(int dmac)  { (void)dmac; return 0; }
 int iDisableDmac(int dmac) { (void)dmac; return 0; }
-
-int
-iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	(void)time; (void)handler; (void)arg;
-	return 0;
-}
-
-int iReleaseAlarm(int id)  { (void)id; return 0; }
 
 #else
 
@@ -132,44 +127,6 @@ EnableDmac(int dmac)
 }
 
 int
-SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	unsigned int flag;
-	int rv;
-
-	flag = _fs_eie();
-	if (flag) {
-		do {
-			__asm__ volatile("di\n\tsync.p" ::: "memory");
-		} while (_fs_eie());
-	}
-	rv = _SetAlarm(time, handler, arg);
-	__asm__ volatile("sync" ::: "memory");
-	if (flag)
-		__asm__ volatile("ei" ::: "memory");
-	return rv;
-}
-
-int
-ReleaseAlarm(int id)
-{
-	unsigned int flag;
-	int rv;
-
-	flag = _fs_eie();
-	if (flag) {
-		do {
-			__asm__ volatile("di\n\tsync.p" ::: "memory");
-		} while (_fs_eie());
-	}
-	rv = _ReleaseAlarm(id);
-	__asm__ volatile("sync" ::: "memory");
-	if (flag)
-		__asm__ volatile("ei" ::: "memory");
-	return rv;
-}
-
-int
 iEnableIntc(int intc)
 {
 	int rv = _iEnableIntc(intc);
@@ -197,22 +154,6 @@ int
 iDisableDmac(int dmac)
 {
 	int rv = _iDisableDmac(dmac);
-	__asm__ volatile("sync" ::: "memory");
-	return rv;
-}
-
-int
-iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
-{
-	int rv = _iSetAlarm(time, handler, arg);
-	__asm__ volatile("sync" ::: "memory");
-	return rv;
-}
-
-int
-iReleaseAlarm(int id)
-{
-	int rv = _iReleaseAlarm(id);
 	__asm__ volatile("sync" ::: "memory");
 	return rv;
 }

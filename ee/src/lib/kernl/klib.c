@@ -40,6 +40,33 @@
  * ../2.4-forward/README.md for why those sources are worth keeping
  * around.
  *
+ * PARTIAL 2.4 diff-forward (Milestone 2, in progress -- see
+ * LIBKERNL-PLAN.md's STATUS TABLE): confirmed via extracted-object
+ * diff against the real /usr/local/sce_24 klib.o (138 names, all still
+ * plain 4-instruction raw trampolines, same object layout convention).
+ * Landed here: SetAlarm/ReleaseAlarm/iSetAlarm/iReleaseAlarm move back
+ * into klib.o itself, renumbered 252/253/-254/-255 (1.0/2.0's
+ * 24/25/-30/-31 are gone outright, not reused) -- intr.c's real
+ * DIntr/EIntr-bracketed wrappers for these four are gone at 2.4 too,
+ * confirmed absent from the real intr.o, so the split that used to
+ * justify _SetAlarm.c/_iSetAlarm.c/_ReleaseAlarm.c/_iReleaseAlarm.c as
+ * their own tiny members no longer applies -- those four files are
+ * retired (git history has them).  `_InitTLB` (130) is new with no
+ * older counterpart at all.  Still open, each blocked on a sibling
+ * member's own not-yet-attempted diff-forward pass rather than
+ * anything in klib.c itself: (1) Exit/LoadExecPS2/ExecPS2/ExecOSD stay
+ * at their 2.0 names/shape -- the real object renames them to
+ * _Exit/_LoadExecPS2/_ExecPS2/_ExecOSD (same slots) and hands the
+ * public names to exit.o's real SetArg/TerminateLibrary logic, not
+ * landed yet. (2) iSuspendThread likewise renames to _iSuspendThread
+ * in the real object; thread.o gains the public name (confirmed
+ * present in the real thread.o, unlike intr.o) but its real
+ * implementation hasn't been reversed. (3) print renames to _print in
+ * the real object; its sole current caller (glue.c's print(buf)) has
+ * no relocation at all in the real 2.4 glue.o, meaning glue.o's own
+ * diff-forward pass changes that call site's shape, not just its
+ * callee's name -- not chased yet.
+ *
  * Renamed at 2.0, same slot: Load->LoadExecPS2 (6), Exec->ExecPS2 (7),
  * ForceRead->SetOsdConfigParam2 (110), ForceWrite->GetOsdConfigParam2
  * (111), SetHeap->ExecOSD (123).  Demoted back to an anonymous RFU
@@ -70,8 +97,17 @@
  * string versionID blob (37 bytes, "versionID:0.30:k0.6.0\0
  * PsIIlibkernl100") is gone.  Used to live in its own link shim,
  * klibinfo20.c, while this file stayed 1.0-vintage; moved in now that
- * the full rebuild has happened, per that shim's own comment. */
-char __ps2_klibinfo__[16] = "PsIIlibkernl2000";
+ * the full rebuild has happened, per that shim's own comment.
+ *
+ * 2.4: the real klib.o's .data reads "PsIIlibkernl2540", not "...2400"
+ * (confirmed via objdump -s against /usr/local/sce_24's klib.o) --
+ * consistent with SDK24-PLAN.md's "mixed tree" caveat about this
+ * reference disc (2.4.3 readmes + 2.5-era crt0.s/app.cmd already
+ * found there); this looks like one more spot the disc's own content
+ * is already 2.5-vintage rather than a clean 2.4.0. Reproduced as
+ * found in the reference either way, same policy as every other byte
+ * in this file. */
+char __ps2_klibinfo__[16] = "PsIIlibkernl2540";
 
 #ifdef FREESCE_SKY_STUBS
 
@@ -237,6 +273,34 @@ int
 RemoveDmacHandler(int dmac, int hid)
 {
 	(void)dmac; (void)hid;
+	return 0;
+}
+
+int
+SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
+{
+	(void)time; (void)handler; (void)arg;
+	return 0;
+}
+
+int
+ReleaseAlarm(int id)
+{
+	(void)id;
+	return 0;
+}
+
+int
+iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
+{
+	(void)time; (void)handler; (void)arg;
+	return 0;
+}
+
+int
+iReleaseAlarm(int id)
+{
+	(void)id;
 	return 0;
 }
 
@@ -914,6 +978,17 @@ GetMemorySize(void)
 	return 0;
 }
 
+/* New at 2.4, no 1.0/2.0 counterpart at all -- the last slot in the
+ * object (confirmed via extracted-object symbol order). Not yet called
+ * from anywhere in this tree: exit.o's real TerminateLibrary logic
+ * tail-calls it alongside _Exit/_LoadExecPS2/_ExecPS2/_ExecOSD
+ * (confirmed via `ar p libkernl.a klib.o | objdump -t` against all
+ * five), but exit.o itself hasn't landed yet -- see LIBKERNL-PLAN.md. */
+void
+_InitTLB(void)
+{
+}
+
 #else
 
 /* syscall 0: _fs_sc0(0) compiles the immediate load as `move $3,$zero'
@@ -1056,6 +1131,40 @@ int
 RemoveDmacHandler(int dmac, int hid)
 {
 	return _fs_sc2(19, (int)dmac, (int)hid);
+}
+
+/* Renumbered at 2.4: 1.0/2.0's syscalls 24/25/-30/-31 are gone from the
+ * real object entirely (confirmed via extracted-object diff against
+ * DTL-S12010's klib.o -- no slot in that range carries these names or
+ * any other at 2.4).  SetAlarm/ReleaseAlarm/iSetAlarm/iReleaseAlarm
+ * come back at 252/253/-254/-255 instead, and move back into klib.o
+ * itself as plain raw slots -- 2.0's intr.o real DIntr/EIntr-bracketed
+ * wrappers for these four are gone too (confirmed: 2.4's real intr.o
+ * still has EnableIntc/DisableIntc/EnableDmac/DisableDmac and their
+ * i-variants, but none of the alarm functions), so there is no more
+ * split to preserve. */
+int
+SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
+{
+	return _fs_sc3(252, (int)time, (int)handler, (int)arg);
+}
+
+int
+ReleaseAlarm(int id)
+{
+	return _fs_sc1(253, id);
+}
+
+int
+iSetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
+{
+	return _fs_sc3(-254, (int)time, (int)handler, (int)arg);
+}
+
+int
+iReleaseAlarm(int id)
+{
+	return _fs_sc1(-255, id);
 }
 
 int
@@ -1659,6 +1768,12 @@ int
 GetMemorySize(void)
 {
 	return _fs_sc0(127);
+}
+
+void
+_InitTLB(void)
+{
+	_fs_sc0(130);
 }
 
 #endif

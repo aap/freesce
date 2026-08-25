@@ -351,9 +351,8 @@ crt: $(CRTOBJS) $(CRTSKYOBJS)
 KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
              DIntr EIntr \
              _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
-             _SetAlarm _ReleaseAlarm \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
-             _iSetAlarm _iReleaseAlarm _iRotateThreadReadyQueue \
+             _iRotateThreadReadyQueue \
              _iWakeupThread \
              intr thread sceSifStopDma \
              deci2 tty padstub eeloadfile cache iopheap \
@@ -398,6 +397,17 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
 # in ee/src/lib/kernl/2.4-forward/ -- not built, not in VPATH, kept as
 # reference for the 2.4 diff-forward milestone.  See that directory's
 # README.md and issues.txt #18.
+#
+# 2.4 diff-forward (Milestone 2, in progress): SetAlarm/ReleaseAlarm/
+# iSetAlarm/iReleaseAlarm reverse the 2.0 split above -- confirmed
+# absent from the real 2.4 intr.o, so their DIntr/EIntr-bracketed
+# wrapper is gone; the real 2.4 klib.o carries them directly again, as
+# plain raw slots under new syscall numbers (252/253/-254/-255, not
+# 24/25/-30/-31).  _SetAlarm/_ReleaseAlarm/_iSetAlarm/_iReleaseAlarm
+# (4 of the 14 "deliberate Milestone 1.5 split" members above) are
+# retired here as a result -- git history has them -- and klib.c
+# re-absorbs the four public names instead.  See klib.c's and intr.c's
+# own header comments.
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
