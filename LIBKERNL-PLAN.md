@@ -148,8 +148,16 @@ method, decisions.  Update as members land.
   symbol set). Only `padstub.o` has no 2.0 counterpart at all (2.0
   drops the pad-backend stub with no replacement identified yet) and
   so stays 1.0-vintage; see the mix column in the 2.0 status table.
-- **Next real milestone-forward work** is Milestone 2 (2.4
-  diff-forward) -- see "Work order" below.
+- **Milestone 2 (2.4 diff-forward) is IN PROGRESS.** `alarm.o`/
+  `libosd.o` landed 2026-08-24 (89eb25e on `sdk-2.4`), both zero-diff
+  3.0.3-identical carryovers. `klib.o` got its first real 2.4 work
+  2026-08-25 (66acf51): SetAlarm/ReleaseAlarm/iSetAlarm/iReleaseAlarm
+  move back into klib.o as plain raw slots at new syscall numbers
+  (252/253/-254/-255), `_InitTLB` (130) added as a new raw slot, and
+  the `__ps2_klibinfo__` version blob corrected to "PsIIlibkernl2540"
+  (not "...2000"). klib.o is NOT fully 2.4-landed yet -- see "Progress,
+  2026-08-25: klib.o's first real 2.4 work" below for what's still
+  open and why. See "Work order" below for the rest of the milestone.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -533,6 +541,77 @@ the way it is for alarm/libosd/exit.
 later vintage). See `../freesce-docs`-adjacent `SDK24-PLAN.md` for how
 this fits alongside the graph/dma/pc/pad/cdvd/vu0 side of the same
 sdk-2.4 convergence effort.
+
+## Progress, 2026-08-25: klib.o's first real 2.4 work
+
+Landed on `sdk-2.4` (66acf51): the first real diff-forward work on
+klib.o itself, aap having set the priority for this branch as
+"libkernl has to be right; the other five libraries can stay
+non-byte-exact 2.4 for now." Confirmed via extracted-object diff
+against the real 2.4 reference (`/usr/local/sce_24/ee/lib/libkernl.a`,
+klib.o = 138 names vs 2.0's 137, `.text` exactly 138*16=0x8a0 bytes at
+both vintages -- confirmed every function, old and new, is still a
+plain 4-instruction `li $v1,N; syscall; jr $ra; nop` trampoline, no
+structural surprises):
+
+- **SetAlarm/ReleaseAlarm/iSetAlarm/iReleaseAlarm move back into
+  klib.o**, renumbered 252/253/-254/-255 (2.0's 24/25/-30/-31 gone
+  outright -- confirmed nothing in the real klib.o uses that number
+  range any more). The real 2.4 intr.o no longer defines these four at
+  all (confirmed via the same extracted-object technique: intr.o still
+  has EnableIntc/DisableIntc/EnableDmac/DisableDmac + i-variants, just
+  not the alarm functions) -- so the DIntr/EIntr-wrapper split that
+  justified shipping them as their own tiny members
+  (`_SetAlarm.c` etc.) no longer applies at 2.4. Removed from intr.c,
+  the four tiny members retired (git history has them).
+- **`_InitTLB` (130) added**, brand new, no 1.0/2.0 counterpart. Dead
+  code for now -- nothing in the tree calls it yet. It's the 5th raw
+  syscall exit.o's real TerminateLibrary logic will need (alongside
+  _Exit/_LoadExecPS2/_ExecPS2/_ExecOSD), per the already-documented
+  exit.o dependency below.
+- **`__ps2_klibinfo__` corrected**: "PsIIlibkernl2000" -> 
+  "PsIIlibkernl2540" (not "...2400" -- confirmed via `objdump -s`
+  against the real klib.o's `.data`). One more data point for
+  SDK24-PLAN.md's "mixed tree" caveat about this reference disc
+  already carrying 2.5-era content in places.
+
+memberdiff.py: 118/121 functions exact (the 3 that aren't --
+SetGsCrt, SetAlarm, iSetAlarm -- are the SAME already-documented
+uint16_t/short width-safety residual class from klib.o's original 1.0
+landing, not a new issue). `.data` now matches byte-for-byte (16B,
+confirmed by raw hex dump, not just memberdiff's size-only check).
+Full `make all` builds clean (both libkernl.a and libkernl_sky.a); IRX
+toolchain tests pass.
+
+**klib.o is still NOT fully 2.4-landed.** Three more name changes are
+confirmed from the same extracted-object diff but deliberately NOT
+applied yet, each because the real replacement lives in a sibling
+member that hasn't had its own 2.4 diff-forward pass:
+
+- `Exit`/`LoadExecPS2`/`ExecPS2`/`ExecOSD` -> `_Exit`/`_LoadExecPS2`/
+  `_ExecPS2`/`_ExecOSD` (same slots) -- already-documented, coupled to
+  exit.o's real SetArg/TerminateLibrary logic (see the "third
+  correction" section above). Not touched again this pass.
+- `iSuspendThread` -> `_iSuspendThread` (slot -56 unchanged) -- NEWLY
+  FOUND. The real 2.4 thread.o *does* gain a public `iSuspendThread`
+  (confirmed present there, unlike intr.o's alarm functions), but its
+  real logic hasn't been reversed -- thread.o's own 15-carryover-bucket
+  diff-forward pass owns this, not klib.o's.
+- `print` -> `_print` (slot 117 unchanged) -- NEWLY FOUND. No member
+  anywhere in the real 2.4 libkernl.a exports a public `print`
+  wrapper any more (checked all 22 members). Its sole current caller
+  in this tree, glue.c's `print(buf)`, has **no relocation at all** in
+  the real 2.4 glue.o (confirmed via `readelf -r`) -- meaning
+  glue.o's own 2.4 diff-forward pass changes that call site's shape
+  entirely, not just the callee's name. Not chased further this pass.
+
+Renaming any of these three now (without the paired sibling-member
+work) would either break the build (duplicate `SetAlarm`-style
+conflict does NOT apply here since these are all distinct names with
+no current second definition) or silently drop a still-live public
+API name with nothing replacing it -- same tradeoff exit.o's own
+non-landing already established as unacceptable. Left as-is,
+documented, for whoever picks up exit.o/thread.o/glue.o next.
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
