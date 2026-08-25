@@ -33,25 +33,20 @@
  * reset doesn't linger.  sceSifRebootIop's `printf` becomes
  * `scePrintf` (confirmed from the real object's own relocation target
  * name -- same rename kprintf.c's own family already uses elsewhere in
- * this tree).  sceSifIsAliveIop is unchanged.
- *
- * sceSifSyncIop is NOT landed: the real 2.4 object no longer clears
- * SIF_SMFLG's 0x40000 bit itself and calls a genuinely new external
- * symbol instead of sceTtyInit -- confirmed directly from the object's
- * own string table, not a typo of ours: `sceResetttyinit` (sic, triple
- * "t"). Nothing in this tree defines that name at any vintage (checked
- * tty.o's own real 2.4 object too -- it isn't there either), so this
- * is presumably a new, undocumented libkernl entry point with no
- * reference implementation available yet. Left at its 2.0 shape
- * (clear the bit here, call the old sceTtyInit) rather than guess at
- * `sceResetttyinit`'s behavior.
+ * this tree).  sceSifIsAliveIop is unchanged.  sceSifSyncIop now
+ * LANDED too: it no longer clears SIF_SMFLG's 0x40000 bit itself or
+ * calls sceTtyInit -- both collapse into one call to glue.o's new
+ * `sceResetttyinit()` (sic, triple "t" -- a real SCE name, confirmed
+ * from the object's own string table), which resets glue.c's `ttyinit`
+ * flag so write()/read()'s next call redoes sceTtyInit() itself. See
+ * glue.c's own header comment for that function.
  */
 #include <sif.h>
 #include <sifcmd.h>
 #include <sifdev.h>
 #include <sifrpc.h>
 
-extern int sceTtyInit(void);
+extern void sceResetttyinit(void);
 extern int scePrintf(const char *fmt, ...);
 
 /* Layout confirmed from the object's own store pattern: a 1-byte
@@ -134,8 +129,7 @@ int
 sceSifSyncIop(void)
 {
 	if (sceSifGetReg(SIF_SMFLG) & 0x40000) {
-		sceSifSetReg(SIF_SMFLG, 0x40000);
-		sceTtyInit();
+		sceResetttyinit();
 		return 1;
 	}
 	return 0;
