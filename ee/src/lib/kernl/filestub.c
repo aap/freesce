@@ -111,31 +111,58 @@
  *    into .rodata, same "...." string as eeloadfile.o's _lf_wild --
  *    confirmed via .rel.data, not guessed) while landing sceLseek;
  *    both were placeholder/wrong-typed statics before this pass.
+ *  - sceRead (fno 2) migrated too: same shape as sceWrite/sceLseek,
+ *    plus a genuinely new unconditional
+ *    sceSifWriteBackDCache(_send_data, 32) flushing the request
+ *    itself before the RPC call (2.0 never did this).  No callback
+ *    pointer is passed to sceSifCallRpc any more -- 2.0's
+ *    fs_read_intr + its _intr_data argument are both gone, replaced
+ *    by _sceFs_Rcv_Intr below (registered once, globally, in
+ *    sceFsInit).  158/152 instructions, scheduling residual only.
+ *  - _sceFs_Rcv_Intr partially landed: confirmed structure (buffer-
+ *    half selection via ee_retbuf_sel, a 16B generic header + memcpy,
+ *    a 25-way switch on a completion-shape selector recovered from
+ *    the .rodata jump table, and a tail keyed on the header result's
+ *    SIGN -- non-negative is a semaphore id to iSignalSema()
+ *    directly, negative is a NOWAIT completion needing a _sceFs_q
+ *    scan-and-clear instead) and one confirmed switch case: selector
+ *    2 (== sceRead's fno) reproduces 2.0's fs_read_intr exactly, just
+ *    at every offset +20.  The other 4 distinct targets the jump
+ *    table names (selectors 11, 12, 23/25/26) fall through to a
+ *    no-op `default`, same as every genuinely-unhandled selector --
+ *    safe for now since nothing that would need them (sceGetstat,
+ *    sceReadlink, etc.) is written yet, but real content, not
+ *    scheduling: 90/226 instructions.  See LIBKERNL-PLAN.md's
+ *    "_sceFs_Rcv_Intr structural findings" for what each of those 4
+ *    targets is suspected (not confirmed) to be.
  *
  * NOT YET DONE (tracked in LIBKERNL-PLAN.md, not guessed at here):
- *  - _sceFs_Rcv_Intr (900B) and _sceFs_Poff_Intr (44B) are empty
- *    placeholder bodies only, so the tree keeps linking -- their real
- *    logic (the async I/O completion callbacks _sceCallCode/sceFsInit
- *    already assume exist) is unreversed.
+ *  - _sceFs_Rcv_Intr's 4 remaining switch cases (selectors 11, 12,
+ *    23, 25, 26 -- see above) and _sceFs_Poff_Intr (44B, still an
+ *    empty placeholder body).
  *  - scePowerOffHandler is entirely unwritten.
- *  - sceRead/sceWrite/sceIoctl are still their 2.0 bodies verbatim
- *    (down to still using the 2.0-only _rcv_data/_intr_data buffers
- *    kept at the end of the statics block for them) -- not migrated.
- *    These three are also exactly the functions (along with sceFsInit
- *    above and _sceFs_Rcv_Intr/scePowerOffHandler) where the 2.4.2
- *    reference disc (see ps2-sdk-242-disc-found memory note) differs
- *    in size from the /usr/local/sce_24 reference this file has been
- *    built against -- worth a direct 2.4.2 comparison when reversing
- *    these, not just sce_24.
+ *  - sceIoctl is still its 2.0 body verbatim (down to still using the
+ *    2.0-only _rcv_data buffer kept at the end of the statics block
+ *    for it) -- not migrated.  Partial disassembly already found real
+ *    new cmd handling beyond a payload reshuffle (cmd==2 reads a size
+ *    out of the double-buffer via ee_retbuf_sel; sceSifCheckStatRpc
+ *    is gone, replaced by direct inline data inspection whose shape
+ *    isn't understood yet). sceIoctl is also one of the 5 functions
+ *    (along with _sceFs_Rcv_Intr/scePowerOffHandler, already noted
+ *    above) where the 2.4.2 reference disc (see ps2-sdk-242-disc-
+ *    found memory note) differs in size from the /usr/local/sce_24
+ *    reference this file has been built against -- worth a direct
+ *    2.4.2 comparison when reversing it.
  *  - 15 more brand-new functions (sceMkdir, sceFormat, sceAddDrv,
  *    sceDopen, sceDclose, sceDread, sceGetstat, sceChstat, sceRename,
  *    sceSync, sceMount, sceLseek64, sceDevctl, sceSymlink,
  *    sceReadlink, sceIoctl2) are entirely unwritten; all already have
  *    real signatures in sifdev.h.
- *  - .rodata (104B still unaccounted, down from 109B once
- *    _fswildcard's own "...." string was placed): looks like a
- *    26-entry table of .text pointers (a dispatch/jump table), not
- *    yet traced to a consumer.
+ *  - .rodata's 104B jump table is now understood (backs
+ *    _sceFs_Rcv_Intr's switch, see above) but the table's own bytes
+ *    aren't emitted by this file yet (no C construct here reliably
+ *    produces the identical table), so .rodata itself is still not
+ *    byte-exact.
  */
 #include <stdarg.h>
 #include "libkernl.h"
@@ -225,13 +252,14 @@ static u_char _fsversion[4];
 static u_char _sif_FsRcv_Data[64] __attribute__((aligned(64)));
 static u_char _sif_FsPoff_Data[64] __attribute__((aligned(64)));
 
-/* 2.0-vintage buffers, still used by the not-yet-migrated
- * sceOpen/Close/Lseek/Read/Write/Ioctl below. The real 2.4 object has
- * no such symbols at all (folded into _rcv_data_rpc/_rcv_data_cmd
- * above) -- kept here, past every real 2.4 .bss offset this pass has
- * pinned down, until those functions are migrated too. */
+/* 2.0-vintage buffer, still used by the not-yet-migrated sceIoctl
+ * below. The real 2.4 object has no such symbol at all (folded into
+ * _rcv_data_rpc/_rcv_data_cmd above) -- kept here, past every real
+ * 2.4 .bss offset this pass has pinned down, until sceIoctl is
+ * migrated too. (_intr_data, 2.0's other leftover buffer, is gone --
+ * it was only ever used by fs_read_intr, itself gone now that
+ * sceRead's real completion handling moved to _sceFs_Rcv_Intr.) */
 static u_int _rcv_data[4] __attribute__((aligned(64)));
-static u_char _intr_data[144] __attribute__((aligned(64)));
 
 /* New at 2.4: lazily creates the two iob/fsq semaphores together, both
  * maxCount=1/initCount=1 (a plain mutex shape), guarded on
@@ -456,14 +484,90 @@ l_bind:
 	return 0;
 }
 
-/* Placeholder bodies -- not yet reversed (900B/44B respectively in
- * the real object; see LIBKERNL-PLAN.md).  Empty rather than left
- * undefined so the tree keeps linking; sceRead/sceWrite/sceIoctl
- * still run through the old fs_read_intr path below until they're
- * migrated to these too. */
+/* New at 2.4: the shared SIF cmd handler (fno 0x80000011) for every
+ * async filestub RPC's actual completion -- registered once in
+ * sceFsInit, not per-call (2.0's fs_read_intr + its own _intr_data
+ * argument, passed fresh to every sceSifCallRpc, is gone).  `pkt` is
+ * the incoming SIF packet; its word at offset 12 (only read when
+ * _fs_rcv_bufdbl is set) selects which 1088B half of the new
+ * double-buffered _rcv_data_cmd this completion landed in -- recorded
+ * in ee_retbuf_sel (confirmed via the object, resolving that
+ * static's real purpose).
+ *
+ * The selected half's first 16 bytes are a generic header:
+ * [0]=result (see below), [4]=a completion-shape selector,
+ * [8]=dest pointer, [12]=length -- if result>=0, a plain
+ * memcpy(dest, half+16, length) always runs first, then a 25-way
+ * switch on selector-2 (recovered from .rodata's jump table) does
+ * any shape-specific extra work.  Only one shape is confirmed so far:
+ * selector 2 (== sceRead's fno) reproduces 2.0's fs_read_intr
+ * *exactly*, just at every offset +20 (two more length/dest pairs at
+ * half+20/24/28/32, two more source regions at half+36/100) -- every
+ * other selector value in the table falls straight through with no
+ * extra work, which is also what an unhandled/not-yet-reversed
+ * selector safely does here (see LIBKERNL-PLAN.md for the ones still
+ * open: 11, 12, 23, 25, 26).
+ *
+ * `result`'s SIGN is the real completion-routing bit, confirmed from
+ * the object, not the switch selector: a non-negative result IS the
+ * semaphore id to iSignalSema() directly (the synchronous-wait
+ * shape). A negative result is -id for a NOWAIT request that was
+ * registered into _sceFs_q (see sceRead/Write/Lseek's own landing
+ * comments) -- this handler finds the matching slot and frees it
+ * (sets it back to -1) instead of signaling anything, since a NOWAIT
+ * caller already returned 0 without waiting. */
 static void
-_sceFs_Rcv_Intr(void *a, void *b)
+_sceFs_Rcv_Intr(void *pkt, void *harg)
 {
+	int sel = _fs_rcv_bufdbl ? ((u_int *)pkt)[3] : 0;
+	volatile u_int *buf;
+	int result, cmd, len, i;
+	void *dest;
+
+	ee_retbuf_sel = sel;
+	buf = (volatile u_int *)(0x20000000 | ((u_int)_rcv_data_cmd + sel * 1088));
+	result = buf[0];
+	cmd = buf[1];
+	dest = (void *)buf[2];
+	len = buf[3];
+	if (result >= 0)
+		memcpy(dest, (void *)(buf + 4), len);
+	switch (cmd - 2) {
+	case 0: {
+		int len1 = buf[5];
+		int len2 = buf[6];
+		u_char *dest1 = (u_char *)buf[7];
+		u_char *dest2 = (u_char *)buf[8];
+		u_char *src1 = (u_char *)(buf + 9);
+		u_char *src2 = (u_char *)buf + 100;
+
+		if (len1 > 0)
+			for (i = 0; i < len1; i++)
+				dest1[i] = src1[i];
+		if (len2 > 0)
+			for (i = 0; i < len2; i++)
+				dest2[i] = src2[i];
+		break;
+	}
+	default:
+		break;
+	}
+	if (result < 0) {
+		int neg = -result;
+
+		if (_sceFs_q[0] == neg) {
+			_sceFs_q[0] = -1;
+			return;
+		}
+		for (i = 1; i < 32; i++) {
+			if (_sceFs_q[i] == neg) {
+				_sceFs_q[i] = -1;
+				return;
+			}
+		}
+		return;
+	}
+	iSignalSema(result);
 }
 
 static void
@@ -688,59 +792,87 @@ sceLseek(int fd, int offset, int base)
 	return -11;
 }
 
-static void
-fs_read_intr(int *d)
-{
-	int i;
-	u_char *p, *s;
-
-	d = (int *)(0x20000000 | (u_int)d);
-	if (d[0] > 0) {
-		s = (u_char *)(d + 4);
-		p = (u_char *)(0x20000000 | (u_int)d[2]);
-		for (i = 0; i < d[0]; i++)
-			p[i] = s[i];
-	}
-	if (d[1] > 0) {
-		s = (u_char *)(d + 20);
-		p = (u_char *)(0x20000000 | (u_int)d[3]);
-		for (i = 0; i < d[1]; i++)
-			p[i] = s[i];
-	}
-}
-
+/* Migrated to the semaphore/completion-sema scheme (fno 2), same
+ * shape as sceLseek/sceWrite. Request payload is [12]=fd, [16]=buf,
+ * [20]=size, [28]=iob index (offset 24 unused/reserved, confirmed
+ * from the object -- ssize is a fixed 32). New at 2.4: an
+ * unconditional second sceSifWriteBackDCache(_send_data, 32) flushes
+ * the request itself before the RPC call, not just the caller's buf
+ * -- 2.0 never did this. No callback/data pointer is passed to
+ * sceSifCallRpc any more (2.0's fs_read_intr + _intr_data 7th/8th
+ * args are gone) -- the actual read data now arrives through the
+ * separate, already-registered _sceFs_Rcv_Intr SIF handler instead,
+ * which signals this call's own completion semaphore once the data
+ * copy is done (see that function's own comment). */
 int
 sceRead(int fd, void *buf, int size)
 {
 	u_int *sd = (u_int *)_send_data;
 	struct Iob *iob = get_iob(fd);
-	int r, mode;
+	struct SemaParam sp;
+	u_int flag;
+	int r, id, reply, index;
 
-	if (_fs_init == 0)
+	_sceFsWaitS();
+	if (_fs_init == 0) {
+		_sceFsSigSema();
 		return -1;
-	if (iob == 0)
-		return -SCE_EBADF;
-	if (iob->flag == 0)
-		return -SCE_EBADF;
-	sd[0] = iob->fd;
-	sd[1] = (u_int)buf;
-	sd[2] = size;
-	sd[3] = (u_int)_intr_data;
-	mode = (iob->flag & 0x8000) != 0;
-	if ((iob->flag & 0x20000000) == 0)
-		sceSifWriteBackDCache(buf, size);
-	sceSifWriteBackDCache(_intr_data, 144);
-	sceSifWriteBackDCache(_send_data, 16);
-	r = sceSifCallRpc(&_cd, 2, mode, _send_data, 16, _rcv_data, 4, fs_read_intr,
-	                  _intr_data);
-	if (r < 0)
-		return -1;
-	{
-		u_int f = iob->flag & 0x8000;
-		if (f != 0)
-			return f;
 	}
-	return _rcv_data[0];
+	if (iob == 0 || (flag = iob->flag) == 0) {
+		_sceFsSigSema();
+		return -SCE_EBADF;
+	}
+	sd[3] = iob->fd;
+	index = iob - _iob;
+	sd[7] = index;
+	sd[4] = (u_int)buf;
+	sd[5] = size;
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[2] = 4;
+	sd[1] = (u_int)&reply;
+	sd[0] = id;
+	if (flag & 0x8000) {
+		_sceFsIobSemaMK();
+		WaitSema(_fs_fsq_semid);
+		if (_sceFs_q[0] == -1) {
+			_sceFs_q[0] = id;
+			sd[0] = -id;
+		} else {
+			int i;
+			for (i = 1; i < 32; i++) {
+				if (_sceFs_q[i] == -1) {
+					_sceFs_q[i] = sd[0];
+					sd[0] = -sd[0];
+					break;
+				}
+			}
+		}
+		SignalSema(_fs_fsq_semid);
+	}
+	if ((flag & 0x20000000) == 0)
+		sceSifWriteBackDCache(buf, size);
+	sceSifWriteBackDCache(_send_data, 32);
+	r = sceSifCallRpc(&_cd, 2, 0, _send_data, 32, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		DeleteSema(id);
+		_sceFsSigSema();
+		return -11;
+	}
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) != 0) {
+		if (flag & 0x8000) {
+			DeleteSema(id);
+			return 0;
+		}
+		WaitSema(id);
+		DeleteSema(id);
+		return reply;
+	}
+	DeleteSema(id);
+	return -11;
 }
 
 /* Migrated to the semaphore/completion-sema scheme, same shape as
