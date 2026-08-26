@@ -27,6 +27,14 @@
  * to mark it uncached before handing it to the DECI2 manager.  The
  * other 9 functions (and kputs) are untouched from 1.0.
  *
+ * 2.4 diff-forward (verified 2026-08-26): ZERO-DIFF carryover.  The
+ * real 2.4 deci2.o is byte-identical to 2.0's in every section
+ * (.text/.data/.rodata/.bss and all relocations, extracted-object
+ * diff), and this source verifies 10/10 EXACT against the 2.4
+ * reference directly (memberdiff vs /usr/local/sce_24's extracted
+ * member) -- the first of the 15 wrongly-scoped "needs real
+ * diff-forward work" members to turn out genuinely free.
+ *
  * Reversed from DTL-S12010 libkernl.a(deci2.o); built with
  * 2.9-ee-990721 (make kernl-check).
  */

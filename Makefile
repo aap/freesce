@@ -349,7 +349,7 @@ crt: $(CRTOBJS) $(CRTSKYOBJS)
 # The Makefile always builds the crt and libkernl objects alongside the
 # libraries; install both flavours (see `make install` / SDK layout).
 KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
-             DIntr EIntr \
+             diei \
              _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
              _iRotateThreadReadyQueue \
@@ -414,7 +414,10 @@ KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
 # WakeupThread/RotateThreadReadyQueue in its shared ring-buffered defer
 # queue, see thread.c's own header comment), so the raw slot moves out
 # to its own tiny member, _iSuspendThread.c, same split as
-# _iWakeupThread.c/_iRotateThreadReadyQueue.c.
+# _iWakeupThread.c/_iRotateThreadReadyQueue.c.  DIntr.c/EIntr.c (two
+# pre-2.4 freesce convenience members -- the real 2.0 archive has no
+# DIntr/EIntr at all) merged into diei.c when the real 2.4 diei.o
+# member landed; see diei.c's own header comment.
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
