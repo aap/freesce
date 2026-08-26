@@ -95,13 +95,10 @@ VSync2(void)
  * call (the one right before VSync's own final return) is a genuine
  * tail call (`j EIntr`, not `jal` -- confirmed via objdump), meaning
  * on that path VSync's actual return value to ITS OWN caller becomes
- * whatever EIntr() itself returns, not `_FS_INTC_VB_ON`. Tried writing
- * that literally (`return EIntr();`) but this compiler doesn't perform
- * the sibling-call elision needed to reproduce the exact bytes (same
- * 990721-vs-991111 sibcall gap already documented for kprintf.o's
- * serialPutchar probe), so kept as the safer, unambiguously-correct
- * `if(flag) EIntr(); return _FS_INTC_VB_ON;` shape instead of
- * committing to an unverified behavioral rewrite. */
+ * whatever EIntr() itself returns on the interrupts-were-on path, and
+ * `flag` (= 0) otherwise -- written literally now that the sibcall
+ * question is settled (991111 does emit the frame-ful `j EIntr`; the
+ * old note here claiming it can't predates initsys.o's finding). */
 int
 VSync(void)
 {
@@ -118,8 +115,8 @@ VSync(void)
 	*_FS_INTC_STAT = _FS_INTC_VB_ON;
 	__asm__ volatile("sync" ::: "memory");
 	if(flag)
-		EIntr();
-	return _FS_INTC_VB_ON;
+		return EIntr();
+	return flag;
 }
 
 /* Unlike VSync2.c's older draft (moved to 2.4-forward/, wrong for 2.0
@@ -242,7 +239,9 @@ sbrk(int incr)
 	char *limit;
 	int en;
 
-	en = _fs_eie();
+	/* open-coded, masking the same variable -- see intr.c */
+	__asm__ volatile("mfc0 %0, $12" : "=r"(en));
+	en &= 0x00010000;
 	if(en){
 		do {
 			__asm__ volatile("di\n\tsync.p" ::: "memory");

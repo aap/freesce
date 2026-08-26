@@ -72,11 +72,11 @@
 extern int DIntr(void);
 extern int EIntr(void);
 
-static void kputchar(int c);		/* SIO byte out */
+static int kputchar(int c);		/* SIO byte out, returns c */
 static void serialPutchar(int c);	/* '\n' -> "\r\n" */
 static void deci2Putchar(int c);	/* DECI2 TTY, line buffered */
-int ftoi(uint64_t x);			/* double bits -> int, rounded */
-void printfloat(double x);		/* double -> text */
+static int ftoi(uint64_t x);		/* double bits -> int, rounded */
+static void printfloat(double x);	/* double -> text */
 int _printf(const char *fmt, uint64_t *args);
 
 int kprintf(const char *fmt, ...);
@@ -111,18 +111,12 @@ static uint8_t buf[128];		/* deci2Putchar line buffer */
 static int count = 0;			/* line buffer fill */
 static void (*_putchar)(int) = serialPutchar;
 
-static void kputchar(int c)
+static int kputchar(int c)
 {
 	while (*(volatile uint32_t *)0x1000f130 & 0x8000)
 		;
 	*(volatile uint8_t *)0x1000f180 = c;
-}
-
-static void serialPutchar(int c)
-{
-	if (c == '\n')
-		kputchar('\r');
-	kputchar(c);
+	return c;
 }
 
 static void deci2Putchar(int c)
@@ -142,7 +136,17 @@ static void deci2Putchar(int c)
 	}
 }
 
-int ftoi(uint64_t x)
+static void serialPutchar(int c)
+{
+	if (c == '\n') {
+		kputchar('\r');
+		kputchar('\n');
+		return;
+	}
+	kputchar(c);
+}
+
+static int ftoi(uint64_t x)
 {
 	int64_t e = (int64_t)((x << 1) >> 53) - 1075;
 
@@ -163,7 +167,7 @@ int ftoi(uint64_t x)
 	return (int32_t)x;
 }
 
-void printfloat(double x)
+static void printfloat(double x)
 {
 	int scale = 0;
 
