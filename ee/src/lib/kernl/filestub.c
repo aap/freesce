@@ -43,21 +43,35 @@
  * on to 2.4 content below -- same accepted state as iopheap.c/
  * eeloadfile.c/iopreset.c).
  *
- * 2.4 diff-forward: COMPLETE.  12 functions -> 39, ~1750 -> ~3500
- * .text instructions.  All 39 functions of the real 2.4 filestub.o
- * are reversed and landed, in the object's own .text order, with
- * .data (156B), .rodata (109B -- including the compiler-emitted
- * 25-entry jump table backing _sceFs_Rcv_Intr's switch, which makes
- * it a machine-checked proof of the switch's case structure) and
- * .bss (6144B) all byte-exact.  Verified against the real 2.4
- * reference with the project's DEFAULT parity compiler
- * (2.9-ee-990721, plain `make kernl-check` flags): an earlier pass
- * had wrongly concluded this member needed the 2.96 compiler + a
- * sibcall flag -- the reference's void-tail-sibcall/value-tail-jal
- * asymmetry (see _sceFsSigSema vs sceRemove) is 2.9-ee's exact
- * default behavior and unproducible by 2.96 under any flag, which
- * also dissolved the systematic frame-size/register-count residuals
- * that pass had accepted.
+ * 2.4 diff-forward: COMPLETE, retargeted to the GENUINE 2.4.2
+ * (DTL-S2324, "PsIIlibkernl2420").  12 functions -> 39, in the
+ * object's own .text order, .data (148B), .rodata (109B -- including
+ * the compiler-emitted 25-entry jump table backing _sceFs_Rcv_Intr's
+ * switch, a machine-checked proof of the case structure) and .bss
+ * (5056B) all byte-exact against the 2.4.2 archive.  The first
+ * landing targeted /usr/local/sce_24's filestub.o, which turned out
+ * to be the 2.5-era build; the 2.4.2 differences, all landed:
+ * NO double-buffered receive (one 1088B _rcv_data_cmd, no
+ * ee_retbuf_sel/_fs_rcv_bufdbl, sceFsInit's handshake sends/receives
+ * one word and reads back only the version), sceFsInit's and
+ * scePowerOffHandler's DIntr/EIntr brackets are UNGATED (no
+ * saved-enable flag), the NOWAIT queue arms take _fs_fsq_semid
+ * without the _sceFsIobSemaMK() call, sceRead writes back 164 bytes
+ * of the receive buffer before its RPC, sceIoctl keeps its arg in a
+ * function-local STATIC (ip0, SCE's own symbol) that every later use
+ * reads back, and _sceFs_Rcv_Intr copies its header through a stack
+ * array and completes dirent/stat via struct assignment (expanded
+ * inline) rather than memcpy calls.  The 2.5.4-shape version of this
+ * file is in git history (c9fea2c^).
+ *
+ * Earlier compiler findings that still hold: the reference's
+ * void-tail-sibcall/value-tail-jal asymmetry (see _sceFsSigSema vs
+ * sceRemove) is 2.9-ee's exact default behavior and unproducible by
+ * 2.96 under any flag.  The 2.4.2 object shows mixed
+ * 990721/991111-class textures per function (some loops padded, some
+ * not), consistent with the interim-builder fingerprint documented
+ * for diei.o -- functions verify at matching instruction counts
+ * under one or the other, with register/scheduling texture remaining.
  *
  * Architecture summary: a semaphore layer (_sceFsIobSemaMK/
  * _sceFsSemInit/_sceFsWaitS/_sceFsSigSema backing _fs_iob_semid/
@@ -135,9 +149,7 @@ u_int _sceFs_q[32] = {
 /* "return buffer selector" -- toggles which half of _rcv_data_cmd's
  * double buffer is live; read/written where the two halves are
  * actually used, not yet reversed. */
-static u_int ee_retbuf_sel = 0;	/* .data+0x80 */
 static int _fs_init = 0;		/* .data+0x84 */
-static u_int _fs_rcv_bufdbl = 0;	/* .data+0x88, sceFsInit's own name */
 static int _fs_semid = -1;		/* .data+0x8c */
 static int _fs_iob_semid = -1;		/* .data+0x90 */
 static int _fs_fsq_semid = -1;		/* .data+0x94 */
@@ -161,7 +173,7 @@ static u_int _rcv_data_rpc[16] __attribute__((aligned(64)));
  * hands the IOP both halves' addresses (1088B each) in one shot via
  * its fno=0xff RPC payload. Interior layout not yet reversed (needs
  * _sceFs_Rcv_Intr). */
-static u_char _rcv_data_cmd[2176] __attribute__((aligned(64)));
+static u_char _rcv_data_cmd[1088] __attribute__((aligned(64)));
 /* 32 entries at 2.4, up from 2.0's 16 -- confirmed via the object's
  * .bss layout (_iob spans exactly 512B = 32 * sizeof(struct Iob)
  * before _cd). */
@@ -276,86 +288,87 @@ get_iob(int fd)
 static void
 _sceFs_Rcv_Intr(void *pkt, void *harg)
 {
-	int result;
-	int cmd;
-	u_char *dest;
-	int len;
-	u_char *p;
-	int sel, i;
+	u_int hdr[4];
+	int i;
 
-	sel = 0;
-	if (_fs_rcv_bufdbl)
-		sel = ((int *)pkt)[3];
-	ee_retbuf_sel = sel;
-	p = (u_char *)(0x20000000 | ((u_int)_rcv_data_cmd + sel * 1088));
-	memcpy(&result, p, 4);
-	memcpy(&cmd, p + 4, 4);
-	memcpy(&dest, p + 8, 4);
-	memcpy(&len, p + 12, 4);
-	if (result >= 0)
-		memcpy(dest, p + 16, len);
-	switch (cmd) {
+	(void)pkt;
+	(void)harg;
+	memcpy(&hdr[0], (void *)(0x20000000 | (u_int)_rcv_data_cmd), 4);
+	memcpy(&hdr[1], (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 4)), 4);
+	memcpy(&hdr[2], (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 8)), 4);
+	memcpy(&hdr[3], (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 12)), 4);
+	if ((int)hdr[0] >= 0)
+		memcpy((void *)hdr[2],
+		    (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 16)),
+		    hdr[3]);
+	switch ((int)hdr[1]) {
 	case 2: {		/* sceRead: 2.0's fs_read_intr, verbatim at +20 */
-		int *d = (int *)(p + 20);
+		int *d = (int *)(0x20000000 | ((u_int)_rcv_data_cmd + 20));
 		u_char *s, *q;
 
 		if (d[0] > 0) {
-			s = p + 36;
 			q = (u_char *)d[2];
+			s = (u_char *)d + 16;
 			for (i = 0; i < d[0]; i++)
 				q[i] = s[i];
 		}
 		if (d[1] > 0) {
-			s = p + 100;
 			q = (u_char *)d[3];
+			s = (u_char *)d + 80;
 			for (i = 0; i < d[1]; i++)
 				q[i] = s[i];
 		}
 		break;
 	}
-	case 11: {		/* sceDread: one whole dirent */
-		u_char *adr;
+	case 11: {		/* sceDread: one whole dirent, struct assign */
+		u_int adr;
 
-		memcpy(&adr, p + 20, 4);
-		memcpy(adr, p + 24, sizeof(struct sce_dirent));
+		memcpy(&adr,
+		    (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 20)), 4);
+		*(struct sce_dirent *)adr =
+		    *(struct sce_dirent *)(0x20000000 |
+		    ((u_int)_rcv_data_cmd + 24));
 		break;
 	}
 	case 12: {		/* sceGetstat: one whole stat block */
-		u_char *adr;
+		u_int adr;
 
-		memcpy(&adr, p + 20, 4);
-		memcpy(adr, p + 24, sizeof(struct sce_stat));
+		memcpy(&adr,
+		    (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 20)), 4);
+		*(struct sce_stat *)adr =
+		    *(struct sce_stat *)(0x20000000 |
+		    ((u_int)_rcv_data_cmd + 24));
 		break;
 	}
 	case 23:		/* sceDevctl }  length-prefixed result */
 	case 25:		/* sceReadlink } buffer, capped at    */
 	case 26: {		/* sceIoctl2  } 1024 bytes            */
-		u_char *adr;
-		u_int n;
+		u_int adr, n;
 
-		memcpy(&adr, p + 20, 4);
-		memcpy(&n, p + 24, 4);
+		memcpy(&adr,
+		    (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 20)), 4);
+		memcpy(&n,
+		    (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 24)), 4);
 		if (n > 1024)
 			n = 1024;
-		memcpy(adr, p + 28, n);
+		memcpy((void *)adr,
+		    (void *)(0x20000000 | ((u_int)_rcv_data_cmd + 28)), n);
 		break;
 	}
 	}
-	if (result < 0) {
-		result = -result;
-		if (_sceFs_q[0] == result) {
-			_sceFs_q[0] = -1;
-			return;
-		}
-		for (i = 1; i < 32; i++) {
-			if (_sceFs_q[i] == result) {
-				_sceFs_q[i] = -1;
+	if ((int)hdr[0] < 0) {
+		int id = -(int)hdr[0];
+
+		hdr[0] = id;
+		i = 0;
+		while (_sceFs_q[i] != id) {
+			i++;
+			if (i >= 32)
 				return;
-			}
 		}
-		return;
-	}
-	iSignalSema(result);
+		_sceFs_q[i] = -1;
+	} else
+		iSignalSema(hdr[0]);
 }
 
 /* A `const char *` pointer into .rodata (confirmed via the object's
@@ -412,17 +425,15 @@ scePowerOffHandler(void (*func)(void *), void *addr)
 {
 	struct PoffData *p = &_sif_FsPoff_Data;
 	int *old;
-	int en;
 
 	_sceFsWaitS(27);
 	if (_fs_init == 0)
 		sceFsInit();
-	en = DIntr();
+	DIntr();
 	old = (int *)_sif_FsPoff_Data.func;
 	p->arg = addr;
 	_sif_FsPoff_Data.func = func;
-	if (en)
-		EIntr();
+	EIntr();
 	_sceFsSigSema();
 	return old;
 }
@@ -461,22 +472,18 @@ _sceFs_Poff_Intr(void *pkt, void *harg)
 int
 sceFsInit(void)
 {
-	static struct {
-		u_int lo, hi;
-	} rcv_adr;
+	static u_int rcv_adr;
 	struct PoffData *pd = &_sif_FsPoff_Data;
-	int r, en;
-	u_int v;
+	int r;
 	struct Iob *p;
 
 	sceSifInitRpc(0);
 	_sif_FsPoff_Data.func = 0;
-	en = DIntr();
+	DIntr();
 	pd->arg = 0;
 	sceSifAddCmdHandler(0x80000011, _sceFs_Rcv_Intr, _sif_FsRcv_Data);
 	sceSifAddCmdHandler(0x80000013, _sceFs_Poff_Intr, pd);
-	if (en)
-		EIntr();
+	EIntr();
 	goto l_bind;
 l_delay:
 	r = 0x100000;
@@ -494,15 +501,12 @@ l_bind:
 	for (p = _iob; p < _iob + 32; p++)
 		p->flag = 0;
 	SignalSema(_fs_iob_semid);
-	rcv_adr.lo = (u_int)_rcv_data_cmd;
-	rcv_adr.hi = (u_int)_rcv_data_cmd + 1088;
-	r = sceSifCallRpc(&_cd, 0xff, 0, &rcv_adr, 8, _rcv_data_rpc, 8, 0, 0);
+	rcv_adr = (u_int)_rcv_data_cmd;
+	r = sceSifCallRpc(&_cd, 0xff, 0, &rcv_adr, 4, _rcv_data_rpc, 4, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
 	memcpy(_fsversion, (void *)(0x20000000 | (u_int)_rcv_data_rpc), 4);
-	memcpy(&v, (void *)(0x20000000 | (u_int)&_rcv_data_rpc[1]), 4);
 	_fs_init = 1;
-	_fs_rcv_bufdbl = v == 2;
 	return 0;
 }
 
@@ -712,11 +716,10 @@ sceLseek(int fd, int offset, int base)
 	sd[1] = (u_int)&reply;
 	sd[0] = id;
 	if (flag & 0x8000) {
-		_sceFsIobSemaMK();
 		WaitSema(_fs_fsq_semid);
 		if (_sceFs_q[0] == -1) {
-			_sceFs_q[0] = id;
-			sd[0] = -id;
+			_sceFs_q[0] = sd[0];
+			sd[0] = -sd[0];
 		} else {
 			for (i = 1; i < 32; i++) {
 				if (_sceFs_q[i] == -1) {
@@ -791,11 +794,10 @@ sceRead(int fd, void *buf, int size)
 	sd[1] = (u_int)&reply;
 	sd[0] = id;
 	if (flag & 0x8000) {
-		_sceFsIobSemaMK();
 		WaitSema(_fs_fsq_semid);
 		if (_sceFs_q[0] == -1) {
-			_sceFs_q[0] = id;
-			sd[0] = -id;
+			_sceFs_q[0] = sd[0];
+			sd[0] = -sd[0];
 		} else {
 			int i;
 			for (i = 1; i < 32; i++) {
@@ -810,6 +812,7 @@ sceRead(int fd, void *buf, int size)
 	}
 	if ((flag & 0x20000000) == 0)
 		sceSifWriteBackDCache(buf, size);
+	sceSifWriteBackDCache(_rcv_data_cmd, 164);
 	sceSifWriteBackDCache(_send_data, 32);
 	r = sceSifCallRpc(&_cd, 2, 0, _send_data, 32, _rcv_data_rpc, 4, 0, 0);
 	if (r < 0) {
@@ -870,11 +873,10 @@ sceWrite(int fd, const void *buf, int size)
 	sd[1] = (u_int)&reply;
 	sd[0] = id;
 	if (flag & 0x8000) {
-		_sceFsIobSemaMK();
 		WaitSema(_fs_fsq_semid);
 		if (_sceFs_q[0] == -1) {
-			_sceFs_q[0] = id;
-			sd[0] = -id;
+			_sceFs_q[0] = sd[0];
+			sd[0] = -sd[0];
 		} else {
 			for (i = 1; i < 32; i++) {
 				if (_sceFs_q[i] == -1) {
@@ -944,12 +946,17 @@ sceWrite(int fd, const void *buf, int size)
 int
 sceIoctl(int fd, int cmd, void *arg)
 {
+	/* ip0 is a function-local STATIC (SCE's own symbol, "ip0.NN" in
+	 * both reference objects): the entry stores this call's arg into
+	 * it unconditionally and every later use reads it back. */
+	static void *ip0;
 	u_int *sd = (u_int *)_send_data;
 	struct Iob *iob = get_iob(fd);
 	struct SemaParam sp;
 	int r, id, reply, i;
 
 	_sceFsWaitS(5);
+	ip0 = arg;
 	if (_fs_init == 0)
 		sceFsInit();
 	if (iob == 0 || iob->flag == 0) {
@@ -957,24 +964,24 @@ sceIoctl(int fd, int cmd, void *arg)
 		return -SCE_EBADF;
 	}
 	if (cmd == 2) {
-		*(u_int *)arg = *(volatile u_int *)(0x20000000 |
-		    ((u_int)_rcv_data_cmd + 16 + ee_retbuf_sel * 1088));
+		*(u_int *)ip0 = *(volatile u_int *)(0x20000000 |
+		    ((u_int)_rcv_data_cmd + 16));
 		_sceFsSigSema();
 		return 0;
 	}
 	if (cmd == 3) {
-		*(uint64_t *)arg = *(volatile uint64_t *)(0x20000000 |
-		    ((u_int)_rcv_data_cmd + 16 + ee_retbuf_sel * 1088));
+		*(uint64_t *)ip0 = *(volatile uint64_t *)(0x20000000 |
+		    ((u_int)_rcv_data_cmd + 16));
 		_sceFsSigSema();
 		return 0;
 	}
 	if (cmd == 1) {
 		_sceFsIobSemaMK();
 		WaitSema(_fs_fsq_semid);
-		*(u_int *)arg = 0;
+		*(u_int *)ip0 = 0;
 		for (i = 0; i < 32; i++) {
 			if (_sceFs_q[i] != -1) {
-				*(u_int *)arg = 1;
+				*(u_int *)ip0 = 1;
 				break;
 			}
 		}
@@ -985,7 +992,7 @@ sceIoctl(int fd, int cmd, void *arg)
 	sd[3] = iob->fd;
 	sd[4] = cmd;
 	if (arg != 0) {
-		memcpy(_send_data + 20, arg, 1024);
+		memcpy(_send_data + 20, ip0, 1024);
 		*(u_int *)&_send_data[1052] = 1024;
 	} else {
 		*(u_int *)&_send_data[1052] = 0;
@@ -1816,11 +1823,10 @@ sceLseek64(int fd, int64_t offset, int whence)
 	sd[1] = (u_int)&reply;
 	sd[0] = id;
 	if (flag & 0x8000) {
-		_sceFsIobSemaMK();
 		WaitSema(_fs_fsq_semid);
 		if (_sceFs_q[0] == -1) {
-			_sceFs_q[0] = id;
-			sd[0] = -id;
+			_sceFs_q[0] = sd[0];
+			sd[0] = -sd[0];
 		} else {
 			for (i = 1; i < 32; i++) {
 				if (_sceFs_q[i] == -1) {
