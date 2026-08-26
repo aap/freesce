@@ -273,3 +273,31 @@ byte-identical, cdvdfsv bind ids (0x8000059x) stable -- so freesce's
 the demoreel touches.  An honest-2.4.2 pass on libpad/libcdvd later
 means: trim libpad's 3 extra functions + the version blob, and
 backport cdvd000/cdvd021 -- small, well-scoped.
+
+## First live run + the post-reboot SIF bug (2026-08-26, evening)
+
+The CD boot chain runs END-TO-END in pcsx2 against the genuine 2.4.2
+pieces: sceSifRebootIop(cdrom0:\MODULES\IOPRP242.IMG) -> SyncIop ->
+InitRpc -> CdInit -> Mmode -> FsReset -> InitIopHeap ->
+sceSifLoadModule of SIO2MAN.IRX + PADMAN.IRX (2.03/2.03 register).
+The librw demoreel's CD build does the same.
+
+Getting there found one REAL protocol bug (freesce_24 8513403), worth
+remembering as a class: byte-similarity scores said sceSifInitCmd was
+a plausible 0.58 "texture" residual, but the residual hid a semantic
+difference -- the cold/post-reboot branch must NOT write
+SIF_MAINADDR/MSFLG (the reference only waits for the IOP's SIFCMD
+flag and reads SUBADDR) and must then send INIT_CMD (opt 0) carrying
+the EE receive-buffer address; CHANGE_SADDR is ignored by a freshly
+booted IOP, so the EE's announce handshake hung forever.  Debug
+method that worked, reusable: pcsx2 runs headless (flatpak run
+net.pcsx2.PCSX2 -batch -nogui -earlyconsolelog -logfile ... -elf
+<elf> <iso>), freesce's kprintf goes to the EE SIO and shows up in
+the pcsx2 log, and bisecting = swapping freesce members into a copy
+of SCE's libkernl.a one at a time until the failure follows the
+member.
+
+Also confirmed live: SCE's 3.0.3 eeloadfile REFUSES the 2.4 loadfile
+service (-SCE_EVERSIONMISS) where freesce's 2.4.2-exact _lf_version
+accepts it -- version-matching the EE libraries to the IOPRP is not
+theoretical.
