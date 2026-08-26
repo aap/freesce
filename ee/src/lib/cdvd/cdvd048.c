@@ -87,7 +87,7 @@ sceCddaStRead(uint32_t size, uint32_t *buf, uint32_t mode, uint32_t *err)
 					    " read_size= %d req_size= %d err 0x%x\n",
 					    n, rlo, size, rhi);
 			} else if (rlo == 0) {
-				DelayThread(600);
+				sceCdDelayThread(600);
 			}
 			n += rlo;
 			if (n == size)

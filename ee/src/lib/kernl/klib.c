@@ -8,22 +8,19 @@
  * Milestone 1.5 klib.o RESULTS; the 1.0-vintage version of this file
  * (127/130 byte-exact against DTL-S12000) is in git history.
  *
- * 15 of 2.0's 137 real klib.o names are real syscall slots this file
- * deliberately does NOT define, to avoid duplicate symbols with the
- * Milestone 1.5 members that already own them: SyncDCache/iSyncDCache
- * are gone from klib.o's own raw table entirely (cache.c has real
- * logic, no raw stand-in slot survives at 2.0); EnableIntc/DisableIntc/
- * EnableDmac/DisableDmac/SetAlarm/ReleaseAlarm and their six i-variants
- * are still raw slots in the real object, now under underscore-prefixed
- * names (_EnableIntc etc.) that intr.c's real DIntr/EIntr-bracketed
- * public-named wrappers call down into; iRotateThreadReadyQueue/
- * iWakeupThread are the same deal for thread.c
- * (_iRotateThreadReadyQueue/_iWakeupThread).  All 14 underscore-
- * prefixed raw slots ship as their own tiny KERNLFUNCS members (see
- * LIBKERNL-PLAN.md's Milestone 1.5 status table), not here.  The 15th,
- * slot 107, is 2.0's sceSifStopDma -- a plain raw syscall with no
- * DIntr/EIntr wrapper needed, shipped from its own tiny member
- * (sceSifStopDma.c) instead, a deliberate Milestone 1.5 choice.
+ * SyncDCache/iSyncDCache are gone from klib.o's own raw table
+ * entirely at 2.0+ (cache.c has real logic, no raw stand-in slot
+ * survives).  EnableIntc/DisableIntc/EnableDmac/DisableDmac and their
+ * i-variants are still raw slots in the real object, under
+ * underscore-prefixed names (_EnableIntc etc.) that intr.c's real
+ * DIntr/EIntr-bracketed public-named wrappers call down into;
+ * _iRotateThreadReadyQueue/_iWakeupThread/_iSuspendThread are the
+ * same deal for thread.c, and sceSifStopDma (slot 107) is a plain raw
+ * syscall with no wrapper.  Milestone 1.5 shipped these 12 as their
+ * own tiny KERNLFUNCS members; the 2.4.2 retarget absorbed them back
+ * HERE (files deleted, in git history) because the genuine 2.4.2
+ * klib.o carries all 12 in its own table -- relocaudit's ONLY-IN-REF
+ * check is what flagged the layout gap.
  *
  * 6 more names (AddIntcHandler2, AddDmacHandler2, EndOfHeap,
  * SetVSyncFlag, iGsPutIMR, isceSifDmaStat) used to live in their own
@@ -53,10 +50,9 @@
  * their own tiny members no longer applies -- those four files are
  * retired (git history has them).  `_InitTLB` (130) is new with no
  * older counterpart at all.  `iSuspendThread` (-56) also renames to
- * `_iSuspendThread`, same split as `_iWakeupThread`/
- * `_iRotateThreadReadyQueue` -- moved to its own tiny member,
- * _iSuspendThread.c, once thread.c grew a real public iSuspendThread
- * wrapper to own the old name (see thread.c's own header comment).
+ * `_iSuspendThread`, same deal as `_iWakeupThread`/
+ * `_iRotateThreadReadyQueue` (raw slot here, real public wrapper in
+ * thread.c -- see that file's own header comment).
  * Exit/LoadExecPS2/ExecPS2/ExecOSD renamed to _Exit/_LoadExecPS2/
  * _ExecPS2/_ExecOSD (same slots) when exit.o's real SetArg/
  * TerminateLibrary logic landed and took over the public names -- see
@@ -276,6 +272,34 @@ RemoveDmacHandler(int dmac, int hid)
 }
 
 int
+_EnableIntc(int intc)
+{
+	(void)intc;
+	return 0;
+}
+
+int
+_DisableIntc(int intc)
+{
+	(void)intc;
+	return 0;
+}
+
+int
+_EnableDmac(int dmac)
+{
+	(void)dmac;
+	return 0;
+}
+
+int
+_DisableDmac(int dmac)
+{
+	(void)dmac;
+	return 0;
+}
+
+int
 SetAlarm(uint16_t time, void (*handler)(int, uint16_t, void *), void *arg)
 {
 	(void)time; (void)handler; (void)arg;
@@ -286,6 +310,34 @@ int
 ReleaseAlarm(int id)
 {
 	(void)id;
+	return 0;
+}
+
+int
+_iEnableIntc(int intc)
+{
+	(void)intc;
+	return 0;
+}
+
+int
+_iDisableIntc(int intc)
+{
+	(void)intc;
+	return 0;
+}
+
+int
+_iEnableDmac(int dmac)
+{
+	(void)dmac;
+	return 0;
+}
+
+int
+_iDisableDmac(int dmac)
+{
+	(void)dmac;
 	return 0;
 }
 
@@ -385,6 +437,13 @@ RotateThreadReadyQueue(int prio)
 }
 
 int
+_iRotateThreadReadyQueue(int prio)
+{
+	(void)prio;
+	return 0;
+}
+
+int
 ReleaseWaitThread(int tid)
 {
 	(void)tid;
@@ -432,6 +491,13 @@ WakeupThread(int tid)
 }
 
 int
+_iWakeupThread(int tid)
+{
+	(void)tid;
+	return 0;
+}
+
+int
 CancelWakeupThread(int tid)
 {
 	(void)tid;
@@ -447,6 +513,13 @@ iCancelWakeupThread(int tid)
 
 int
 SuspendThread(int tid)
+{
+	(void)tid;
+	return 0;
+}
+
+int
+_iSuspendThread(int tid)
 {
 	(void)tid;
 	return 0;
@@ -801,6 +874,13 @@ iCpuConfig(int mode)
 }
 
 int
+sceSifStopDma(int id)
+{
+	(void)id;
+	return 0;
+}
+
+int
 SetCPUTimerHandler(int comp, void (*handler)(void))
 {
 	(void)comp; (void)handler;
@@ -1126,6 +1206,30 @@ RemoveDmacHandler(int dmac, int hid)
 	return _fs_sc2(19, (int)dmac, (int)hid);
 }
 
+int
+_EnableIntc(int intc)
+{
+	return _fs_sc1(20, (int)intc);
+}
+
+int
+_DisableIntc(int intc)
+{
+	return _fs_sc1(21, (int)intc);
+}
+
+int
+_EnableDmac(int dmac)
+{
+	return _fs_sc1(22, (int)dmac);
+}
+
+int
+_DisableDmac(int dmac)
+{
+	return _fs_sc1(23, (int)dmac);
+}
+
 /* Renumbered at 2.4: 1.0/2.0's syscalls 24/25/-30/-31 are gone from the
  * real object entirely (confirmed via extracted-object diff against
  * DTL-S12010's klib.o -- no slot in that range carries these names or
@@ -1146,6 +1250,30 @@ int
 ReleaseAlarm(int id)
 {
 	return _fs_sc1(253, id);
+}
+
+int
+_iEnableIntc(int intc)
+{
+	return _fs_sc1(-26, (int)intc);
+}
+
+int
+_iDisableIntc(int intc)
+{
+	return _fs_sc1(-27, (int)intc);
+}
+
+int
+_iEnableDmac(int dmac)
+{
+	return _fs_sc1(-28, (int)dmac);
+}
+
+int
+_iDisableDmac(int dmac)
+{
+	return _fs_sc1(-29, (int)dmac);
 }
 
 int
@@ -1236,6 +1364,12 @@ RotateThreadReadyQueue(int prio)
 }
 
 int
+_iRotateThreadReadyQueue(int prio)
+{
+	return _fs_sc1(-44, (int)prio);
+}
+
+int
 ReleaseWaitThread(int tid)
 {
 	return _fs_sc1(45, (int)tid);
@@ -1278,6 +1412,12 @@ WakeupThread(int tid)
 }
 
 int
+_iWakeupThread(int tid)
+{
+	return _fs_sc1(-52, (int)tid);
+}
+
+int
 CancelWakeupThread(int tid)
 {
 	return _fs_sc1(53, (int)tid);
@@ -1293,6 +1433,12 @@ int
 SuspendThread(int tid)
 {
 	return _fs_sc1(55, (int)tid);
+}
+
+int
+_iSuspendThread(int tid)
+{
+	return _fs_sc1(-56, (int)tid);
 }
 
 int
@@ -1605,6 +1751,12 @@ int
 iCpuConfig(int mode)
 {
 	return _fs_sc1(-106, (int)mode);
+}
+
+int
+sceSifStopDma(int id)
+{
+	return _fs_sc1(107, (int)id);
 }
 
 int

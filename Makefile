@@ -349,13 +349,8 @@ crt: $(CRTOBJS) $(CRTSKYOBJS)
 # The Makefile always builds the crt and libkernl objects alongside the
 # libraries; install both flavours (see `make install` / SDK layout).
 KERNLFUNCS = InitMainThread InitHeap initsys EnableInt \
-             diei \
-             _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
-             _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
-             _iRotateThreadReadyQueue \
-             _iWakeupThread _iSuspendThread \
-             intr thread sceSifStopDma QueryIntrContext \
-             deci2 tty padstub eeloadfile cache iopheap \
+             diei intr thread QueryIntrContext \
+             deci2 tty eeloadfile cache iopheap \
              filestub glue iopreset tlbfunc tlbtrap \
              klib sifcmd sifrpc kprintf \
              libosd exit
@@ -398,26 +393,24 @@ KERNLFUNCS = InitMainThread InitHeap initsys EnableInt \
 # reference for the 2.4 diff-forward milestone.  See that directory's
 # README.md and issues.txt #18.
 #
-# 2.4 diff-forward (Milestone 2, in progress): SetAlarm/ReleaseAlarm/
-# iSetAlarm/iReleaseAlarm reverse the 2.0 split above -- confirmed
-# absent from the real 2.4 intr.o, so their DIntr/EIntr-bracketed
-# wrapper is gone; the real 2.4 klib.o carries them directly again, as
-# plain raw slots under new syscall numbers (252/253/-254/-255, not
-# 24/25/-30/-31).  _SetAlarm/_ReleaseAlarm/_iSetAlarm/_iReleaseAlarm
-# (4 of the 14 "deliberate Milestone 1.5 split" members above) are
-# retired here as a result -- git history has them -- and klib.c
-# re-absorbs the four public names instead.  See klib.c's and intr.c's
-# own header comments.  In the other direction: klib.o's own
-# `iSuspendThread` raw slot (-56) renames to `_iSuspendThread` at 2.4,
-# growing the "14 deliberate split" members above to 15 -- thread.o
-# gains a real public iSuspendThread wrapper (a THIRD command alongside
-# WakeupThread/RotateThreadReadyQueue in its shared ring-buffered defer
-# queue, see thread.c's own header comment), so the raw slot moves out
-# to its own tiny member, _iSuspendThread.c, same split as
-# _iWakeupThread.c/_iRotateThreadReadyQueue.c.  DIntr.c/EIntr.c (two
-# pre-2.4 freesce convenience members -- the real 2.0 archive has no
-# DIntr/EIntr at all) merged into diei.c when the real 2.4 diei.o
-# member landed; see diei.c's own header comment.
+# 2.4 diff-forward (Milestone 2): SetAlarm/ReleaseAlarm/iSetAlarm/
+# iReleaseAlarm reversed the 2.0 split (klib.o carries them directly
+# again, renumbered 252/253/-254/-255) and their four wrapper files
+# were retired.  The remaining 12 "deliberate split" members
+# (_EnableIntc/_DisableIntc/_EnableDmac/_DisableDmac + i-variants,
+# _iRotateThreadReadyQueue/_iWakeupThread/_iSuspendThread,
+# sceSifStopDma) were absorbed into klib.c during the 2.4.2 retarget:
+# the genuine 2.4.2 klib.o carries all 12 in its own table
+# (relocaudit's ONLY-IN-REF check flagged the layout gap), so the
+# split no longer served anything.  padstub (1.0's "pads" SIF backend)
+# was dropped from the build at the same time: its last referent,
+# eestub.o, retired at 2.0, and the genuine 2.4.2 archive has no such
+# member.  All retired files are in git history.  DIntr.c/EIntr.c
+# merged into diei.c when the real 2.4 diei.o landed; see diei.c.
+# Members beyond the 2.4.2 reference set that freesce still ships on
+# purpose: InitMainThread/InitHeap/EnableInt (crt0 support -- SCE's
+# crt0.s open-codes these syscalls, freesce's calls the lib) and
+# QueryIntrContext (2.5-era API the 3.2-ee libstdc++ links against).
 
 KERNLOBJS    = $(addprefix $(LIBDIR)/,$(addsuffix .o,$(KERNLFUNCS)))
 KERNLSKYOBJS = $(addprefix $(LIBDIR)/sky_,$(addsuffix .o,$(KERNLFUNCS)))
@@ -560,44 +553,49 @@ test: libs check-irx
 				make F="$(FSDK)/ee/lib" SIM="$(FSDK)/ee/gcc/bin/ee-run" run'; \
 	fi
 
-# Byte-parity check for the 1.0-libkernl members (the padstub family).
-# Builds the member with the genuine 1.0 builder (2.9-ee-990721 from
-# EB-S8220) and diffs it function-by-function against the DTL-S12000
-# reference objects.  Point PARITYREF at the extracted 1.0 archive.
-# PARITYREF20 is the same idea for the 2.0-vintage members landed so
-# far (eeloadfile.o, cache.o, iopheap.o, deci2.o, tty.o, glue.o,
-# filestub.o, intr.o, thread.o, iopreset.o, tlbfunc.o, tlbtrap.o,
-# kprintf.o, sifcmd.o, sifrpc.o, klib.o -- Milestone 1.5): extracted
-# from DTL-S12010.
+# Byte-parity + semantic checks for the libkernl members, against the
+# GENUINE 2.4.2 archive (DTL-S2324 disc), extracted to PARITYREF24.
+# The parity compiler for this vintage is 2.9-ee-991111-01 -- the
+# toolchain that SDK ships and the one freesce installs, so
+# 991111-verified members ship byte-exact.  (PARITYCC, the 1.0 builder
+# 2.9-ee-990721 from EB-S8220, is still what KERNL_CC must point at to
+# reproduce the 1.0/2.0-vintage textures documented in
+# LIBKERNL-PLAN.md; some 2.4.2 members carry mixed 990721/991111
+# "interim builder" texture -- see the status table.)
+#
+# kernl-check = memberdiff.py byte-parity sweep (scores + per-function
+# diffs).  kernl-audit = relocaudit.py SEMANTIC sweep: per-function
+# relocation multisets and branch shape -- the classes register
+# allocation and scheduling can never change, so a "texture" score
+# cannot hide a missing call, a wrong global, or absent control flow
+# (this is what caught the sifcmd.o post-reboot bug and the sifrpc.o
+# missing DIntr/EIntr bracket).  Run BOTH before accepting a member.
 PARITYCC ?= /u/aap/lib/ps2/EB-S8220/sce/ee/gcc/bin/ee-gcc
-PARITYREF ?= /u/aap/fun/toolps2/libdev-ref/kernl10
-PARITYREF20 ?= /u/aap/fun/toolps2/libdev-ref/kernl20
-# kprintf.o is the only libkernl member using C varargs, so it's the
-# first to expose a real 990721-vs-991111 codegen delta (dropped FP
-# shadow-arg save, tail-call shape) -- 2.0's kprintf.o byte-matches
-# 991111, not 990721.  Consistent with 2.0's disc (Aug 2000) postdating
-# 1.0's 990721 builder (Jul 1999): SCE's own build environment had
-# moved on by 2.0.  See "Milestone 1.5 kprintf.o RESULTS" in
-# LIBKERNL-PLAN.md.
-PARITYCC20B ?= /usr/local/freesce/ee/gcc/bin/ee-gcc
+PARITYCC24 ?= /usr/local/freesce/ee/gcc/bin/ee-gcc
+PARITYREF24 ?= /u/aap/fun/toolps2/libdev-ref/kernl242
+
+# every real 2.4.2 member except iopinfo.o (genuinely empty) and
+# tlbtrap (a .s file, listed separately where needed)
+KERNLCHECK24 = klib glue cache intr thread deci2 tty kprintf sifcmd \
+               sifrpc filestub iopheap eeloadfile iopreset tlbfunc \
+               diei initsys libosd exit
 
 kernl-check:
-	python3 scripts/memberdiff.py $(PARITYREF)/padstub.o ee/src/lib/kernl/padstub.c
-	python3 scripts/memberdiff.py $(PARITYREF20)/eeloadfile.o ee/src/lib/kernl/eeloadfile.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/cache.o ee/src/lib/kernl/cache.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/iopheap.o ee/src/lib/kernl/iopheap.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/filestub.o ee/src/lib/kernl/filestub.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/tty.o ee/src/lib/kernl/tty.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/deci2.o ee/src/lib/kernl/deci2.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/glue.o ee/src/lib/kernl/glue.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/intr.o ee/src/lib/kernl/intr.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/thread.o ee/src/lib/kernl/thread.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/iopreset.o ee/src/lib/kernl/iopreset.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/tlbfunc.o ee/src/lib/kernl/tlbfunc.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/tlbtrap.o ee/src/lib/kernl/tlbtrap.s -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/klib.o ee/src/lib/kernl/klib.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/sifcmd.o ee/src/lib/kernl/sifcmd.c -I ee/include
-	python3 scripts/memberdiff.py $(PARITYREF20)/sifrpc.o ee/src/lib/kernl/sifrpc.c -I ee/include
-	KERNL_CC=$(PARITYCC20B) python3 scripts/memberdiff.py $(PARITYREF20)/kprintf.o ee/src/lib/kernl/kprintf.c -I ee/include
+	@for m in $(KERNLCHECK24) tlbtrap; do \
+		src=ee/src/lib/kernl/$$m.c; \
+		[ $$m = tlbtrap ] && src=ee/src/lib/kernl/tlbtrap.s; \
+		echo "### $$m"; \
+		KERNL_CC=$(PARITYCC24) python3 scripts/memberdiff.py \
+			$(PARITYREF24)/$$m.o $$src -I ee/include; \
+	done
 
-.PHONY: all clean headers crt libs test check-irx kernl-check
+kernl-audit:
+	@rc=0; for m in $(KERNLCHECK24) tlbtrap; do \
+		src=ee/src/lib/kernl/$$m.c; \
+		[ $$m = tlbtrap ] && src=ee/src/lib/kernl/tlbtrap.s; \
+		echo "### $$m"; \
+		KERNL_CC=$(PARITYCC24) python3 scripts/relocaudit.py \
+			$(PARITYREF24)/$$m.o $$src -I ee/include || rc=1; \
+	done; exit $$rc
+
+.PHONY: all clean headers crt libs test check-irx kernl-check kernl-audit

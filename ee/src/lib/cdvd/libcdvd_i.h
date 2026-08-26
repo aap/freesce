@@ -38,6 +38,10 @@ typedef sceSifClientData cd_sifclient;
 
 /* globals defined by cdvd000.c */
 extern int SCE_CD_debug;
+
+/* cdvd000.c's 2.4-era micro-sleep (the kernel has no DelayThread at
+ * this vintage); used by cdvd047/048's poll loops too. */
+int sceCdDelayThread(unsigned int usec);
 extern int _sceCd_ncmd_semid;
 extern int _sceCd_scmd_semid;
 extern int _sceCd_rcmd_semid;

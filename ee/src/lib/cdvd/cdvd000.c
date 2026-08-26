@@ -551,6 +551,37 @@ sceCdNcmdDiskReady(void)
 	return r;
 }
 
+/* 2.4-era micro-sleep, exported for cdvd047/048's poll loops: the
+ * kernel has no DelayThread yet at this vintage (that's a 3.0-era
+ * thread.o addition), so libcdvd carries its own -- a one-shot
+ * SetAlarm whose callback signals a throwaway semaphore.  The
+ * callback runs in alarm (interrupt-disabled) context and re-enables
+ * interrupts on its way out, the same sync/ei tail as filestub.c's
+ * _sceFs_Poff_Intr.  Reversed from SDK 2.4.2's cdvd000.o. */
+static void
+CB_DelayTh(int id, uint16_t time, void *arg)
+{
+	(void)id;
+	(void)time;
+	iSignalSema((int)arg);
+	__asm__ volatile("sync\n\tei" ::: "memory");
+}
+
+int
+sceCdDelayThread(unsigned int usec)
+{
+	struct SemaParam sp;
+	int sid;
+
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	sid = CreateSema(&sp);
+	SetAlarm(usec & 0xffff, CB_DelayTh, (void *)sid);
+	WaitSema(sid);
+	return DeleteSema(sid);
+}
+
 int
 sceCdSync(int mode)
 {
@@ -559,7 +590,7 @@ sceCdSync(int mode)
 			scePrintf("N cmd wait\n");
 		while (_sceCd_c_cb_sem != 0 ||
 		    CD_CHECKSTAT(&_sceCd_cd_ncmd) != 0)
-			DelayThread(4000);
+			sceCdDelayThread(4000);
 		return 0;
 	}
 	if (_sceCd_c_cb_sem != 0)
@@ -576,7 +607,7 @@ sceCdSyncS(int mode)
 		if (SCE_CD_debug > 0)
 			scePrintf("S cmd wait\n");
 		while (CD_CHECKSTAT(&_sceCd_cd_scmd) != 0)
-			DelayThread(4000);
+			sceCdDelayThread(4000);
 		return 0;
 	}
 	return CD_CHECKSTAT(&_sceCd_cd_scmd);
