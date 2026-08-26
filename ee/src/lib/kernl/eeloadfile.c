@@ -154,31 +154,36 @@ static int
 _sceSifLoadModuleBuffer(const void *addr, int args, const char *argp,
 			int *result)
 {
+	u_int *p;
 	int r;
+	u_int val, ret;
 
 	if (_lf_bind() < 0)
 		return -SCE_EBINDMISS;
 	if (_lf_version() != 0)
 		return -SCE_EVERSIONMISS;
+	p = (u_int *)_senddata;
 	*(u_int *)_senddata = (u_int)addr;
 	if (argp == 0)
 		goto noargs;
 	if (args >= 253) {
-		memcpy(_senddata + 260, argp, 252);
-		*(u_int *)(_senddata + 4) = 252;
+		memcpy((u_char *)p + 260, argp, 252);
+		p[1] = 252;
 	} else {
-		memcpy(_senddata + 260, argp, args);
-		*(u_int *)(_senddata + 4) = args;
+		memcpy((u_char *)p + 260, argp, args);
+		p[1] = args;
 	}
+	goto docall;
+noargs:
+	p[1] = 0;
 docall:
-	r = sceSifCallRpc(&cd, 6, 0, _senddata, 512, _senddata, 4, 0, 0);
+	r = sceSifCallRpc(&cd, 6, 0, _senddata, 512, _senddata, 8, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
-	*result = *(u_int *)(_senddata + 4);
-	return *(u_int *)_senddata;
-noargs:
-	*(u_int *)(_senddata + 4) = 0;
-	goto docall;
+	val = p[1];
+	ret = *(u_int *)_senddata;
+	*result = val;
+	return ret;
 }
 
 /* New at 2.4, fno 7: same request shape as _sceSifLoadModuleBuffer
@@ -189,31 +194,36 @@ noargs:
 int
 sceSifStopModule(int modid, int args, const char *argp, int *result)
 {
+	u_int *p;
 	int r;
+	u_int val, ret;
 
 	if (_lf_bind() < 0)
 		return -SCE_EBINDMISS;
 	if (_lf_version() != 0)
 		return -SCE_EVERSIONMISS;
+	p = (u_int *)_senddata;
 	*(u_int *)_senddata = (u_int)modid;
 	if (argp == 0)
 		goto noargs;
 	if (args >= 253) {
-		memcpy(_senddata + 260, argp, 252);
-		*(u_int *)(_senddata + 4) = 252;
+		memcpy((u_char *)p + 260, argp, 252);
+		p[1] = 252;
 	} else {
-		memcpy(_senddata + 260, argp, args);
-		*(u_int *)(_senddata + 4) = args;
+		memcpy((u_char *)p + 260, argp, args);
+		p[1] = args;
 	}
+	goto docall;
+noargs:
+	p[1] = 0;
 docall:
-	r = sceSifCallRpc(&cd, 7, 0, _senddata, 512, _senddata, 4, 0, 0);
+	r = sceSifCallRpc(&cd, 7, 0, _senddata, 512, _senddata, 8, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
-	*result = *(u_int *)(_senddata + 4);
-	return *(u_int *)_senddata;
-noargs:
-	*(u_int *)(_senddata + 4) = 0;
-	goto docall;
+	val = p[1];
+	ret = *(u_int *)_senddata;
+	*result = val;
+	return ret;
 }
 
 /* New at 2.4, fno 8: a single-word request, same bind/version guard. */
@@ -295,6 +305,7 @@ static int _sceSifLoadModule(const char *path, int args, const char *argp,
                              int *result, int fno)
 {
 	int r;
+	u_int val, ret;
 
 	if (_lf_bind() < 0)
 		return -SCE_EBINDMISS;
@@ -302,21 +313,27 @@ static int _sceSifLoadModule(const char *path, int args, const char *argp,
 		return -SCE_EVERSIONMISS;
 	strncpy((char *)_senddata + 8, path, 252);
 	_senddata[259] = 0;
-	if (argp == 0) {
-		_senddata[260] = 0;
-		*(u_int *)_senddata = 0;
-	} else if (args >= 253) {
+	if (argp == 0)
+		goto noargs;
+	if (args >= 253) {
 		memcpy(_senddata + 260, argp, 252);
 		*(u_int *)_senddata = 252;
 	} else {
 		memcpy(_senddata + 260, argp, args);
 		*(u_int *)_senddata = args;
 	}
-	r = sceSifCallRpc(&cd, fno, 0, _senddata, 512, _senddata, 4, 0, 0);
+	goto docall;
+noargs:
+	_senddata[260] = 0;
+	*(u_int *)_senddata = 0;
+docall:
+	r = sceSifCallRpc(&cd, fno, 0, _senddata, 512, _senddata, 8, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
-	*result = *(u_int *)(_senddata + 4);
-	return *(u_int *)_senddata;
+	val = *(u_int *)(_senddata + 4);
+	ret = *(u_int *)_senddata;
+	*result = val;
+	return ret;
 }
 
 int sceSifLoadModule(const char *filename, int args, const char *argp)
@@ -336,6 +353,7 @@ static int _sceSifLoadElfPart(const char *name, const char *secname,
                               sceExecData *data, int fno)
 {
 	int r;
+	u_int val;
 
 	if (_lf_bind() < 0)
 		return -SCE_EBINDMISS;
@@ -348,8 +366,10 @@ static int _sceSifLoadElfPart(const char *name, const char *secname,
 	r = sceSifCallRpc(&cd, fno, 0, _senddata, 512, _senddata, 16, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
-	if ((data->epc = *(u_int *)_senddata) == 0)
+	val = *(u_int *)_senddata;
+	if (val == 0)
 		return -SCE_ELOADMISS;
+	data->epc = val;
 	data->gp = *(u_int *)(_senddata + 4);
 	return 0;
 }
