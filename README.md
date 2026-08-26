@@ -20,7 +20,7 @@ git worktree add ../freesce-docs docs
 |---|---|---|---|---|
 | `sdk-1.0` | done | not started (currently 3.0.3-shaped, needs backport) | doesn't exist at 1.0 | not started |
 | `sdk-2.0` | done | not started (ditto) | deferred (2.0 ships a structurally different monolithic `eecdvd.o`) | not started |
-| `sdk-2.4` | Milestone 2 scoped, not started (22 members, 10 free) | scoped: libgraph 3/31 real (rest free), libpc fully diffed (tiny), libdma/libpad need real work | scoped: needs its own pass first (51 members, real growth to 3.0.3) | scoped: fresh build needed, no free ride from 2.0 |
+| `sdk-2.4` | Milestone 2 SOURCE-COMPLETE (2026-08-26) against the genuine 2.4.2 archive (DTL-S2324), 11 members fully byte-exact, relocaudit-clean | libpc done, libgraph done except graph018 (a real ~400-ins member), libdma/libpad ERX-dropped, body diffs pending | 3.0.3-shaped, verified 2.4-IOP-compatible (47/49 members byte-identical); honest pass = cdvd000/021 backport | scoped: fresh build needed, no free ride from 2.0 |
 | `sdk-3.0.3` | Milestone 2+3 still owed | done | done | not started |
 
 **Current priority (2026-08-24): `sdk-2.4`.** The goal is one branch
@@ -32,6 +32,11 @@ starting points one hop away from 2.4. `sdk-2.4` branches directly off
 first isn't on the critical path to it. `sdk-1.0` and a standalone
 finished `sdk-2.0` are real goals but lower priority — later work, not
 blocking. Dedicated worktree: `~/src/freesce_24`.
+
+Status 2026-08-26: libkernl's Milestone 2 is source-complete against
+the genuine 2.4.2 archive, and the librw demoreel's CD build boots
+end-to-end in pcsx2 against the 2.4.2 IOP pieces (IOPRP242 reboot,
+sio2man/padman 2.03).
 
 See `SDK24-PLAN.md` for the full convergence plan (per-library status,
 work order, methodology gotcha found while scoping it) and

@@ -212,6 +212,47 @@ The librw demoreel links against this tree's six libraries + crt +
 app.cmd with zero undefined symbols (libc/libm/libgcc from the
 toolchain), verified 2026-08-26.
 
+## Backport audit — which 2.4 fixes port to 1.0/2.0 (2026-08-26)
+
+The relocaudit/live-run fixes on `sdk-2.4` were checked against the
+kernl10/kernl20 reference objects (reloc multisets + disassembly,
+during the GitHub-push status pass) to separate pre-existing freesce
+bugs from genuine vintage evolution.  Verified port list for when
+`sdk-1.0`/`sdk-2.0` are next touched:
+
+- **kprintf.o — PORTS TO BOTH** (2.4 fix 3829c08): both refs call
+  `__divdi3`+`__moddi3` (signed %d on the already-negated value)
+  alongside the `__u*` pair, and both have FIVE dpcmp sites (the
+  guarded-do-while scale-down).  freesce's 1.0/2.0 `_printf` funnels
+  %d through unsigned and has four dpcmp — shape-wrong at both
+  vintages, and plausibly the source of the documented 1.0-era
+  _printf/printfloat residuals (the extra saved register, the
+  356B-vs-340B .rodata pool).
+- **sifrpc.o rpcid stamp — PORTS TO BOTH** (half of 7db00fe): both
+  refs stamp the POST-increment pid (`addiu v1,pid,1 … sw v1,24`)
+  with the wrap-to-1 case; freesce's 1.0/2.0 stamp the pre-increment
+  value.  The OTHER half of 7db00fe does NOT port: the DIntr/EIntr
+  bracket is 2.4-new — both refs open-code di/unconditional-ei
+  (1.0's is even a bare di, no retry loop), so the
+  re-enables-interrupts-on-exit behavior is genuine vintage shape
+  there; keep it.
+- **sifcmd.o cold branch — PORTS TO 2.0 ONLY** (8513403): the 2.0
+  ref's sceSifInitCmd has GetReg×3/SetReg×2 — the 2.4-style
+  wait-SMFLG/read-SUBADDR/send-INIT_CMD shape, not freesce-2.0's
+  MAINADDR+MSFLG dance (which needs SetReg×5).  The 1.0 ref has
+  GetReg×3/SetReg×5 — the dance IS 1.0 vintage; leave 1.0 alone.
+- **Tooling**: `scripts/relocaudit.py` + the `kernl-audit` acceptance
+  gate exist only on `sdk-2.4` (f4561bf) — port alongside the fixes
+  and sweep all members; these findings exist precisely because
+  byte-ratio "texture" can hide semantics and 1.0/2.0 acceptance
+  predates the audit.
+- Landed everywhere already: the stdint.h `__GNUC__ >= 4` handoff
+  guard (committed on all four sdk branches, 2026-08-26).
+
+None of the source changes are applied on `sdk-1.0`/`sdk-2.0` yet —
+each needs the vintage build + byte-diff loop, and those branches are
+explicitly lower priority (the 2026-08-24 call).
+
 ## History moved
 
 Everything below what used to be this line -- the dated "Progress,
