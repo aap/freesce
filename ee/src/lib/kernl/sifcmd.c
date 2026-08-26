@@ -219,19 +219,37 @@ sceSifInitCmd(void)
 		if (!(*D5_CHCR & D_CHCR_STR_M))
 			sceSifSetDChain();
 
+		/* 2.4.2 shape, confirmed against the reference object -- and
+		 * the fix for a real post-reboot hang: when the SYSREG
+		 * mirror is empty (cold boot, or just after sceSifRebootIop
+		 * cleared it), WAIT for the IOP's SIFCMD-up flag and read
+		 * its receive address from the hardware SUBADDR register;
+		 * the reference never writes SIF_MAINADDR/SIF_MSFLG here at
+		 * all.  Then, in BOTH cases, tell the IOP our own receive
+		 * buffer with a CHANGE_SADDR command: a freshly rebooted
+		 * IOP's sifman has already cached whatever EE address the
+		 * previous kernel registered, and the command is the only
+		 * thing that updates it (without it, the IOP's replies DMA
+		 * into the stale buffer and sceSifInitRpc's announce
+		 * handshake never completes). */
 		if ((_data_table.iopbuf = (void *)sceSifGetReg(SIF_SYSREG_SUBADDR)) != 0) {
 			_csdata.newaddr = _pckt_buffer;
-			sceSifSendCmd(SIF_CMDC_CHANGE_SADDR, &_csdata, sizeof _csdata, 0, 0, 0);
+			sceSifSendCmd(SIF_CMDC_CHANGE_SADDR, &_csdata,
+			    sizeof _csdata, 0, 0, 0);
 		} else {
-			sceSifSetReg(SIF_MAINADDR, (unsigned int)_pckt_buffer);
-			sceSifSetReg(SIF_MSFLG, SIF_STAT_CMDINIT);
 			while (!(sceSifGetReg(SIF_SMFLG) & SIF_STAT_CMDINIT))
 				;
-			sceSifSetReg(SIF_SMFLG, SIF_STAT_CMDINIT);
-
 			_data_table.iopbuf = (void *)sceSifGetReg(SIF_SUBADDR);
 			sceSifSetReg(SIF_SYSREG_SUBADDR, (unsigned int)_data_table.iopbuf);
 			sceSifSetReg(SIF_SYSREG_MAINADDR, (unsigned int)&_data_table);
+			/* NOT CHANGE_SADDR: a freshly booted IOP ignores that
+			 * until it has seen an INIT_CMD.  The reference sends
+			 * INIT_CMD (opt 0) carrying the same newaddr payload
+			 * -- that is the packet that registers the EE's
+			 * receive buffer with the new IOP kernel. */
+			_csdata.newaddr = _pckt_buffer;
+			sceSifSendCmd(SIF_CMDC_INIT_CMD, &_csdata,
+			    sizeof _csdata, 0, 0, 0);
 		}
 	}
 }
@@ -419,6 +437,10 @@ _sceSifCmdIntrHdlr(int channel)
 				slot->func(packet, slot->data);
 		}
 	}
+	/* the reference re-enables interrupts on the way out (the same
+	 * raw sync/ei its entry-`ei` nested-interrupt policy implies) --
+	 * restored here after the reconstruction had dropped it */
+	__asm__ volatile("sync\n\tei" ::: "memory");
 	return 0;
 }
 
