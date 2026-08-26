@@ -151,11 +151,11 @@ static u_int _fs_rcv_bufdbl = 0;	/* .data+0x88, sceFsInit's own name */
 static int _fs_semid = -1;		/* .data+0x8c */
 static int _fs_iob_semid = -1;		/* .data+0x90 */
 static int _fs_fsq_semid = -1;		/* .data+0x94 */
-/* A `const char *` pointer into .rodata (confirmed via the object's
- * .rel.data: R_MIPS_32 .rodata at this offset, exact same shape as
- * eeloadfile.o's _lf_wild), not a plain flag -- points at the same
- * "...." wildcard string this session already found there. */
-static const char *_fswildcard = "....";	/* .data+0x98 */
+/* _fswildcard (.data+0x98) is defined further down, between
+ * _sceFs_Rcv_Intr and _fs_version -- its definition point places its
+ * "...." string AFTER the switch jump table in .rodata, matching the
+ * reference's section layout (.data order is unaffected: it stays the
+ * last .data item either way). */
 
 /* 3136B at 2.4 (grown from 2.0's 1028): confirmed via the object's own
  * .bss layout -- _rcv_data_rpc sits right after it at offset 0xc80.
@@ -181,9 +181,18 @@ static u_char _fsversion[4];
 /* New at 2.4: per-handler context blocks registered with
  * sceSifAddCmdHandler for the new _sceFs_Rcv_Intr/_sceFs_Poff_Intr
  * callbacks (fnos 0x80000011/0x80000013). 64B each, matching the
- * object's .bss spacing; interior layout not yet reversed. */
+ * object's .bss spacing. The Poff block's layout is now known
+ * (handler function pointer + its argument -- see scePowerOffHandler/
+ * _sceFs_Poff_Intr below); the Rcv block's word at offset 12 carries
+ * the buffer-half selector _sceFs_Rcv_Intr reads, the rest is
+ * untouched by anything reversed so far. */
 static u_char _sif_FsRcv_Data[64] __attribute__((aligned(64)));
-static u_char _sif_FsPoff_Data[64] __attribute__((aligned(64)));
+struct PoffData {
+	void (*func)(void *);
+	void *arg;
+	u_char pad[56];		/* keeps the real 64B .bss footprint */
+};
+static struct PoffData _sif_FsPoff_Data __attribute__((aligned(64)));
 
 /* New at 2.4: lazily creates the two iob/fsq semaphores together, both
  * maxCount=1/initCount=1 (a plain mutex shape), guarded on
@@ -219,11 +228,18 @@ _sceFsSemInit(void)
 	_fs_semid = CreateSema(&sp);
 }
 
-static void
-_sceFsWaitS(void)
+/* Takes the caller's own wire fno and returns 0 -- both confirmed
+ * from the object (every caller loads its fno into $a0 for this call,
+ * sceOpen passing a literal 0, scePowerOffHandler 27; and the
+ * epilogue zeroes $v0).  The argument is never used here -- likely a
+ * debug/trace hook in some other SCE build -- but it's part of the
+ * real signature, not delay-slot noise. */
+static int
+_sceFsWaitS(int code)
 {
 	_sceFsSemInit();
 	WaitSema(_fs_semid);
+	return 0;
 }
 
 static void
@@ -255,7 +271,7 @@ _sceCallCode(const char *path, int fno)
 	struct SemaParam sp;
 	int r, i, id, reply;
 
-	_sceFsWaitS();
+	_sceFsWaitS(fno);
 	if (_fs_init == 0)
 		sceFsInit();
 	i = 0;
@@ -371,11 +387,11 @@ sceFsInit(void)
 	struct Iob *p;
 
 	sceSifInitRpc(0);
-	*(u_int *)&_sif_FsPoff_Data[0] = 0;
+	_sif_FsPoff_Data.func = 0;
 	en = DIntr();
-	*(u_int *)&_sif_FsPoff_Data[4] = 0;
+	_sif_FsPoff_Data.arg = 0;
 	sceSifAddCmdHandler(0x80000011, _sceFs_Rcv_Intr, _sif_FsRcv_Data);
-	sceSifAddCmdHandler(0x80000013, _sceFs_Poff_Intr, _sif_FsPoff_Data);
+	sceSifAddCmdHandler(0x80000013, _sceFs_Poff_Intr, &_sif_FsPoff_Data);
 	if (en)
 		EIntr();
 	goto l_bind;
@@ -443,48 +459,79 @@ l_bind:
 static void
 _sceFs_Rcv_Intr(void *pkt, void *harg)
 {
-	int sel = _fs_rcv_bufdbl ? ((u_int *)pkt)[3] : 0;
-	volatile u_int *buf;
-	int result, cmd, len, i;
-	void *dest;
+	int result;
+	int cmd;
+	u_char *dest;
+	int len;
+	u_char *p;
+	int sel, i;
 
+	sel = 0;
+	if (_fs_rcv_bufdbl)
+		sel = ((int *)pkt)[3];
 	ee_retbuf_sel = sel;
-	buf = (volatile u_int *)(0x20000000 | ((u_int)_rcv_data_cmd + sel * 1088));
-	result = buf[0];
-	cmd = buf[1];
-	dest = (void *)buf[2];
-	len = buf[3];
+	p = (u_char *)(0x20000000 | ((u_int)_rcv_data_cmd + sel * 1088));
+	memcpy(&result, p, 4);
+	memcpy(&cmd, p + 4, 4);
+	memcpy(&dest, p + 8, 4);
+	memcpy(&len, p + 12, 4);
 	if (result >= 0)
-		memcpy(dest, (void *)(buf + 4), len);
-	switch (cmd - 2) {
-	case 0: {
-		int len1 = buf[5];
-		int len2 = buf[6];
-		u_char *dest1 = (u_char *)buf[7];
-		u_char *dest2 = (u_char *)buf[8];
-		u_char *src1 = (u_char *)(buf + 9);
-		u_char *src2 = (u_char *)buf + 100;
+		memcpy(dest, p + 16, len);
+	switch (cmd) {
+	case 2: {		/* sceRead: 2.0's fs_read_intr, verbatim at +20 */
+		int *d = (int *)(p + 20);
+		u_char *s, *q;
 
-		if (len1 > 0)
-			for (i = 0; i < len1; i++)
-				dest1[i] = src1[i];
-		if (len2 > 0)
-			for (i = 0; i < len2; i++)
-				dest2[i] = src2[i];
+		if (d[0] > 0) {
+			s = p + 36;
+			q = (u_char *)d[2];
+			for (i = 0; i < d[0]; i++)
+				q[i] = s[i];
+		}
+		if (d[1] > 0) {
+			s = p + 100;
+			q = (u_char *)d[3];
+			for (i = 0; i < d[1]; i++)
+				q[i] = s[i];
+		}
 		break;
 	}
-	default:
+	case 11: {		/* sceDread: one whole dirent */
+		u_char *adr;
+
+		memcpy(&adr, p + 20, 4);
+		memcpy(adr, p + 24, sizeof(struct sce_dirent));
 		break;
+	}
+	case 12: {		/* sceGetstat: one whole stat block */
+		u_char *adr;
+
+		memcpy(&adr, p + 20, 4);
+		memcpy(adr, p + 24, sizeof(struct sce_stat));
+		break;
+	}
+	case 23:		/* sceDevctl }  length-prefixed result */
+	case 25:		/* sceReadlink } buffer, capped at    */
+	case 26: {		/* sceIoctl2  } 1024 bytes            */
+		u_char *adr;
+		u_int n;
+
+		memcpy(&adr, p + 20, 4);
+		memcpy(&n, p + 24, 4);
+		if (n > 1024)
+			n = 1024;
+		memcpy(adr, p + 28, n);
+		break;
+	}
 	}
 	if (result < 0) {
-		int neg = -result;
-
-		if (_sceFs_q[0] == neg) {
+		result = -result;
+		if (_sceFs_q[0] == result) {
 			_sceFs_q[0] = -1;
 			return;
 		}
 		for (i = 1; i < 32; i++) {
-			if (_sceFs_q[i] == neg) {
+			if (_sceFs_q[i] == result) {
 				_sceFs_q[i] = -1;
 				return;
 			}
@@ -494,9 +541,55 @@ _sceFs_Rcv_Intr(void *pkt, void *harg)
 	iSignalSema(result);
 }
 
+/* A `const char *` pointer into .rodata (confirmed via the object's
+ * .rel.data: R_MIPS_32 .rodata at .data+0x98, exact same shape as
+ * eeloadfile.o's _lf_wild), not a plain flag.  Defined HERE, after
+ * _sceFs_Rcv_Intr, so its "...." string lands after that function's
+ * switch jump table in .rodata, matching the reference. */
+static const char *_fswildcard = "....";	/* .data+0x98 */
+
+/* New at 2.4: the power-off SIF cmd handler (fno 0x80000013).  Calls
+ * the handler scePowerOffHandler registered (if any), through the
+ * harg parameter, not the global -- confirmed from the object's
+ * $a1-relative loads.  The trailing raw `sync; ei` (unconditional,
+ * not EIntr()) is SCE's own inconsistency, same class as
+ * _sceSifCmdIntrHdlr's trailing `sync;ei` in sifcmd.c -- reproduced
+ * as observed. */
 static void
-_sceFs_Poff_Intr(void *a, void *b)
+_sceFs_Poff_Intr(void *pkt, void *harg)
 {
+	struct PoffData *h = (struct PoffData *)harg;
+
+	if (h->func)
+		h->func(h->arg);
+	__asm__ volatile("sync\n\tei" ::: "memory");
+}
+
+/* New at 2.4: registers a power-off notification handler, returning
+ * the previous one.  Passes 27 as its _sceFsWaitS code -- purely
+ * local otherwise (no RPC at all): the handler/arg pair lands in
+ * _sif_FsPoff_Data under a DIntr/EIntr bracket, and _sceFs_Poff_Intr
+ * above delivers it.  Note the store order (old saved, then arg,
+ * then func) matches the object -- func is written last so the
+ * handler can never fire with a stale arg. */
+int *
+scePowerOffHandler(void (*func)(void *), void *addr)
+{
+	struct PoffData *p = &_sif_FsPoff_Data;
+	int *old;
+	int en;
+
+	_sceFsWaitS(27);
+	if (_fs_init == 0)
+		sceFsInit();
+	en = DIntr();
+	old = (int *)_sif_FsPoff_Data.func;
+	p->arg = addr;
+	_sif_FsPoff_Data.func = func;
+	if (en)
+		EIntr();
+	_sceFsSigSema();
+	return old;
 }
 
 /* Migrated to the semaphore/completion-sema scheme; also gains an
@@ -522,7 +615,7 @@ sceOpen(const char *path, int flag, ...)
 	va_start(ap, flag);
 	mode = va_arg(ap, int);
 	va_end(ap);
-	_sceFsWaitS();
+	_sceFsWaitS(0);
 	if (_fs_init == 0)
 		sceFsInit();
 	if (_fs_version() != 0) {
@@ -602,7 +695,7 @@ sceClose(int fd)
 	struct SemaParam sp;
 	int r, id, reply;
 
-	_sceFsWaitS();
+	_sceFsWaitS(1);
 	if (_fs_init == 0) {
 		_sceFsSigSema();
 		return -1;
@@ -659,7 +752,7 @@ sceLseek(int fd, int offset, int base)
 	u_int flag;
 	int r, id, reply, i;
 
-	_sceFsWaitS();
+	_sceFsWaitS(4);
 	if (_fs_init == 0) {
 		_sceFsSigSema();
 		return -1;
@@ -737,7 +830,7 @@ sceRead(int fd, void *buf, int size)
 	u_int flag;
 	int r, id, reply, index;
 
-	_sceFsWaitS();
+	_sceFsWaitS(2);
 	if (_fs_init == 0) {
 		_sceFsSigSema();
 		return -1;
@@ -816,7 +909,7 @@ sceWrite(int fd, const void *buf, int size)
 	int r, n, i, id, reply, index;
 	const u_char *p;
 
-	_sceFsWaitS();
+	_sceFsWaitS(3);
 	if (_fs_init == 0) {
 		_sceFsSigSema();
 		return -1;
@@ -917,7 +1010,7 @@ sceIoctl(int fd, int cmd, void *arg)
 	struct SemaParam sp;
 	int r, id, reply, i;
 
-	_sceFsWaitS();
+	_sceFsWaitS(5);
 	if (_fs_init == 0)
 		sceFsInit();
 	if (iob == 0 || iob->flag == 0) {
@@ -1001,6 +1094,137 @@ int
 sceDelDrv(const char *name)
 {
 	return _sceCallCode(name, 16);
+}
+
+/* New at 2.4 (fno 9): composition of already-landed pieces -- init
+ * check under the general mutex (immediately released), a fresh iob
+ * from new_iob, then the path goes over _sceCallCode.  The iob update
+ * afterward is under the iob lock, one Wait per branch sharing a
+ * single Signal (confirmed shape: two WaitSema call sites, one
+ * SignalSema).  Success returns the iob INDEX (like sceOpen), not the
+ * host fd. */
+int
+sceDopen(const char *dirname)
+{
+	struct Iob *iob;
+	int r;
+
+	_sceFsWaitS(9);
+	if (_fs_init == 0)
+		sceFsInit();
+	_sceFsSigSema();
+	iob = new_iob();
+	if (iob == 0)
+		return -SCE_ENODEV;
+	r = _sceCallCode(dirname, 9);
+	if (r < 0) {
+		WaitSema(_fs_iob_semid);
+		iob->flag = 0;
+	} else {
+		WaitSema(_fs_iob_semid);
+		iob->fd = r;
+		r = iob - _iob;
+	}
+	SignalSema(_fs_iob_semid);
+	return r;
+}
+
+/* New at 2.4 (fno 10): same shape as sceClose but the request carries
+ * only the host fd -- no iob-index word, though ssize stays 20, so
+ * the [16] word goes across stale (confirmed from the object; SCE
+ * didn't shrink the send size). Same >=0-clamps-to-0 return. */
+int
+sceDclose(int fd)
+{
+	u_int *sd = (u_int *)_send_data;
+	struct Iob *iob = get_iob(fd);
+	struct SemaParam sp;
+	int r, id, reply;
+
+	_sceFsWaitS(10);
+	if (_fs_init == 0) {
+		_sceFsSigSema();
+		return -1;
+	}
+	if (iob == 0 || iob->flag == 0) {
+		_sceFsSigSema();
+		return -SCE_EBADF;
+	}
+	sd[3] = iob->fd;
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[0] = id;
+	sd[1] = (u_int)&reply;
+	sd[2] = 4;
+	r = sceSifCallRpc(&_cd, 10, 0, _send_data, 20, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		DeleteSema(id);
+		_sceFsSigSema();
+		return -11;
+	}
+	iob->flag = 0;
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) != 0) {
+		WaitSema(id);
+		DeleteSema(id);
+		return reply >= 0 ? 0 : reply;
+	}
+	DeleteSema(id);
+	return -11;
+}
+
+/* New at 2.4 (fno 11): request is [12]=fd, [16]=buf, ssize 32 (the
+ * trailing words stale, same as sceDclose).  The dirent itself
+ * arrives via _sceFs_Rcv_Intr's selector-11 case -- a 324-byte copy,
+ * exactly sizeof(struct sce_dirent), to the pointer at half+20 --
+ * which is also what confirmed the completion-selector == wire-fno
+ * mapping.  One faithfully-reproduced SCE bug: the RPC-failure path
+ * calls WaitSema on the per-call completion semaphore (which can
+ * never be signaled, since the call itself failed) where every
+ * sibling function calls DeleteSema -- a deadlock, and the semaphore
+ * leaks.  Confirmed from the relocation, not a misread. */
+int
+sceDread(int fd, struct sce_dirent *buf)
+{
+	u_int *sd = (u_int *)_send_data;
+	struct Iob *iob = get_iob(fd);
+	struct SemaParam sp;
+	int r, id, reply;
+
+	_sceFsWaitS(11);
+	if (_fs_init == 0) {
+		_sceFsSigSema();
+		return -1;
+	}
+	if (iob == 0 || iob->flag == 0) {
+		_sceFsSigSema();
+		return -SCE_EBADF;
+	}
+	sd[3] = iob->fd;
+	sd[4] = (u_int)buf;
+	sp.maxCount = 1;
+	sp.initCount = 0;
+	sp.option = 0;
+	id = CreateSema(&sp);
+	sd[0] = id;
+	sd[1] = (u_int)&reply;
+	sd[2] = 4;
+	r = sceSifCallRpc(&_cd, 11, 0, _send_data, 32, _rcv_data_rpc, 4, 0, 0);
+	if (r < 0) {
+		WaitSema(id);
+		_sceFsSigSema();
+		return -11;
+	}
+	_sceFsSigSema();
+	if (*(volatile int *)(0x20000000 | (u_int)_rcv_data_rpc) != 0) {
+		WaitSema(id);
+		DeleteSema(id);
+		return reply;
+	}
+	DeleteSema(id);
+	return -11;
 }
 
 int
