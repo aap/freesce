@@ -30,10 +30,15 @@
 #ifndef _FREESCE_STDINT_H_
 #define _FREESCE_STDINT_H_
 
-#if (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L) || \
-    (defined(__GNUC__) && __GNUC__ >= 4)
 /* A toolchain new enough to ship its own; freesce/include sits ahead of it on
- * the search path, so hand off rather than shadow it. */
+ * the search path, so hand off rather than shadow it.
+ *
+ * The test is the compiler, not __STDC_VERSION__: that says which language is
+ * being compiled, not which headers the implementation ships. SCE's ee-gcc 3.2
+ * sets it to 199901L under -std=gnu99 and still has no <stdint.h> anywhere,
+ * so asking it to #include_next one is a hard error -- which is what any C99
+ * consumer of these headers used to hit, while C++ ones sailed past. */
+#if defined(__GNUC__) && __GNUC__ >= 4
 #include_next <stdint.h>
 #else
 
