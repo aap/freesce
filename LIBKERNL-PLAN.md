@@ -13,15 +13,15 @@ method, decisions.  Update as members land.
   except padstub.o (no 2.0 counterpart; stays 1.0).  Per-member
   status: the 2.0 table below; full RESULTS write-ups in
   LIBKERNL-HISTORY.md.
-- **SDK 2.4.2 (DTL-S2324, 21 members) / Milestone 2: source-complete
-  except filestub.o's 2.4.2 diff-back** (as of 2026-08-26).  Eleven
+- **SDK 2.4.2 (DTL-S2324, 21 members) / Milestone 2: SOURCE-COMPLETE**
+  (2026-08-26), all members retargeted to the genuine 2.4.2 archive.  Eleven
   members fully byte-exact.  IMPORTANT: the target is the genuine
   2.4.2 disc's archive -- the /usr/local/sce_24 reference turned out
   to be 2.5-era ("PsIIlibkernl2540"); see the 2.4.2 status table
   below for the whole story, per-member state, and where the 2.5.4
   shapes went (git history, much of it already Milestone-3-exact).
-- Next: filestub.o's 2.4.2 diff-back (the double-buffer removal),
-  then Milestone 3 (3.0.3, 30 members).
+- Next: Milestone 3 (3.0.3, 30 members) -- five 2.5.4-shape objects
+  from git history are already byte-exact starts.
 
 ## Version decision: 1.0 FIRST, then diff forward
 
@@ -176,7 +176,7 @@ members ship byte-exact).
 | kprintf.o    | serialPutchar EXACT + deci2Putchar position-exact, all counts within 8; no _printf DIntr/EIntr bracket at this vintage (that's 2.5) |
 | sifcmd.o     | 8/16 + .data/.bss (ExitCmd placement fixed; InitCmd/SendCmd/IntrHdlr texture) |
 | sifrpc.o     | 8/22 + .data/.bss; sceSifExecRequest 110/110 with the real 2.4 send-retry loops (both paths retry, send ids discarded) |
-| filestub.o   | **still at the 2.5.4 shape** -- 2.4.2 predates the double-buffered receive entirely (no ee_retbuf_sel/_fs_rcv_bufdbl, .bss one 1088B buffer smaller, a second command handler 0x80000013 registered at init) -- the one remaining diff-back pass |
+| filestub.o   | retargeted to 2.4.2: .data/.rodata/.bss all EXACT, 5 fns exact, rest at matching counts (mixed 990721/991111 interim-builder texture).  Vintage content landed: single 1088B receive buffer (no bufdbl), one-word handshake, ungated brackets, MK-less NOWAIT arms, sceRead's 164B writeback, sceIoctl's ip0 static, struct-assign completions |
 | iopheap.o    | 4/6 + .data/.bss; no sceSifQuery* at this vintage (2.5 additions) |
 | eeloadfile.o | 15/18 + all sections (twins at 130/130 register-bijection texture); rsize-8 + epc-store-on-success behavior fixes |
 | iopreset.o   | 2/4 + sections (RebootIop/ResetIop texture) |
@@ -188,7 +188,9 @@ members ship byte-exact).
 | libosd.o     | 6/6 EXACT (identical 2.4.2..3.0.3) |
 | exit.o       | 5/5 EXACT -- minimal pass-through wrappers (SetArg/_kExecArg are 2.5) |
 
-Milestone 2 is source-complete except filestub.o's 2.4.2 diff-back.
+Milestone 2 is SOURCE-COMPLETE against the genuine 2.4.2 archive
+(plus one clearly-marked freesce compat member, QueryIntrContext.c,
+outside the reference set -- the 3.2-ee libstdc++ links against it).
 The librw demoreel links against this tree's six libraries + crt +
 app.cmd with zero undefined symbols (libc/libm/libgcc from the
 toolchain), verified 2026-08-26.
