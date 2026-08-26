@@ -3110,3 +3110,51 @@ same difficulty class as `graph018.o` on the other half of this
 convergence effort (see `SDK24-PLAN.md`). Needs its own pass to trace
 what `InitTLB`/`InitTLB32MB` actually do before touching source.
 
+
+## The relocaudit sweep (2026-08-26, after the first live run)
+
+aap's reaction to the sifcmd post-reboot bug -- "that the bug was
+hiding under 'texture' is worrying" -- turned into a tool:
+scripts/relocaudit.py compares, per function, the relocation
+multisets (named symbols = calls and globals; section+addend =
+statics/rodata) and branch-likely-folded branch-op counts against the
+reference object.  Register allocation and scheduling cannot change
+any of those, so a texture score cannot hide what this sweep checks.
+
+First sweep over all 20 real 2.4.2 members, three STRONG findings and
+one layout gap, all fixed same day (freesce_24 f4561bf..901e738):
+
+- sifrpc.o `_sceRpcGetPacket` (the real bug of the batch): missing
+  the reference's entire DIntr/EIntr bracket around the free-packet
+  claim scan -- ours open-coded di/ei, and the unconditional ei
+  re-enabled interrupts even for callers holding them disabled.  The
+  same pass matched the reference's packet-id sequence (rpcid =
+  ++pid, wrap-to-1 case; ours stamped the pre-increment value) and
+  its store-before-EIntr delay-slot shape.  0.58 "texture" -> EXACT.
+- kprintf.o `_printf`: %d's digit loop divided unsigned; the
+  reference divides the already-negated value as SIGNED long long
+  (__divdi3/__moddi3), %u keeps the __u* pair.  Output-identical,
+  shape-wrong.  `printfloat`: the scale-down loop is a guarded
+  do-while (else-if arm), whose rotation artifact is the reference's
+  fifth dpcmp call site against the inline-built 1.0.  Bonus: .rodata
+  now EXACT at 340B -- the "dead 8-byte pool entry" documented since
+  1.0 does not exist in the 2.4.2 reference.
+- klib.o: ONLY-IN-REF x12 -- the genuine 2.4.2 klib.o carries the 12
+  raw slots we still shipped as tiny split members (_EnableIntc
+  family, _iRotateThreadReadyQueue/_iWakeupThread/_iSuspendThread,
+  sceSifStopDma).  Absorbed at the reference's exact table positions;
+  symbol order now diffs empty against the reference, 135/138 exact.
+  padstub.o dropped in the same commit (dead since eestub retired at
+  2.0, absent from the 2.4.2 archive).
+
+Everything WEAK-flagged was eyeballed and matches known texture
+classes: bss/data addressing CSE (LO16 count deltas with equal HI16),
+branch-sense swaps from arm ordering, likely-vs-plain, the
+991111-no-sibcall jal-vs-j tails (VSync), one un-merged putchar tail
+in _printf, and inline-expansion call-count deltas (sceSifCallRpc's
+extra static call).  Verified live after the fixes: the demoreel CD
+build boots the full chain (IOPRP242 reboot, sio2man/padman 2.03).
+
+`make kernl-check` now sweeps all 20 members against the kernl242
+extraction (/u/aap/fun/toolps2/libdev-ref/kernl242, PARITYREF24) and
+`make kernl-audit` is acceptance-gating: 0 STRONG required.

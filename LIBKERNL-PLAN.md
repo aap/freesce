@@ -76,6 +76,14 @@ post-1.0; the 1.0 members are the roots to reverse).
    source-shape work (the serialPutchar/kputchar probes show the scale:
    0-diff and 7-line register-shape deltas from the same compiler).
 4. Archive check: member names, order, per-member U-sets.
+5. SEMANTIC audit: scripts/relocaudit.py (make kernl-audit) -- per-
+   function relocation multisets + branch shape, the classes register
+   allocation and scheduling can never change.  A "texture" ratio from
+   step 2 is NOT acceptance: it can hide a missing call (sifcmd.o's
+   post-reboot hang scored 0.58; sifrpc.o's _sceRpcGetPacket was
+   missing its whole DIntr/EIntr bracket at 0.58 too).  A member is
+   accepted only with 0 STRONG audit findings; WEAK findings need an
+   eyeball + a note.
 
 ## Warning policy
 
@@ -166,16 +174,16 @@ members ship byte-exact).
 
 | member       | status vs 2.4.2 reference |
 |--------------|---------------------------|
-| klib.o       | 123/126 exact + .data ("PsIIlibkernl2420"); the 3 residuals are the SetGsCrt/SetAlarm/iSetAlarm width-safety class documented since 1.0 |
+| klib.o       | 135/138 exact + .data ("PsIIlibkernl2420") -- COMPLETE member set: the 12 raw slots (_EnableIntc family, _iRotateThreadReadyQueue/_iWakeupThread/_iSuspendThread, sceSifStopDma) absorbed from their tiny Milestone-1.5 split members at the reference's exact table positions (relocaudit ONLY-IN-REF finding); the 3 residuals are the SetGsCrt/SetAlarm/iSetAlarm width-safety class documented since 1.0 |
 | glue.o       | 13/16 + .data (VSync/VSync2/sbrk texture; VSync's tail now behavior-faithful `return EIntr()`/`return flag`) |
 | cache.o      | 6/6 EXACT (all sections) |
 | intr.o       | 13/13 EXACT + .data 1960B -- includes InitAlarm and its whole blob/table machinery (alarm.o is the 2.5 split); no QueryIntrContext at this vintage |
 | thread.o     | 2/5 + all sections (InitThread/iWakeupThread/iSuspendThread texture) |
 | deci2.o      | 10/10 EXACT (byte-identical 2.0..2.5.4 incl. relocations) |
 | tty.o        | 3/7 + .rodata/.bss (the four big fns carry their documented 2.0-era texture) |
-| kprintf.o    | serialPutchar EXACT + deci2Putchar position-exact, all counts within 8; no _printf DIntr/EIntr bracket at this vintage (that's 2.5) |
+| kprintf.o    | serialPutchar EXACT, .rodata now EXACT 340B; relocaudit fixes: %d's digit loop divides SIGNED (__divdi3/__moddi3 like the ref, %u keeps the __u* pair), printfloat's scale-down is a guarded do-while (the ref's fifth dpcmp, against inline-built 1.0); _printf's residual is one un-merged putchar tail |
 | sifcmd.o     | 8/16 + .data/.bss (ExitCmd placement fixed; InitCmd/SendCmd/IntrHdlr texture) |
-| sifrpc.o     | 8/22 + .data/.bss; sceSifExecRequest 110/110 with the real 2.4 send-retry loops (both paths retry, send ids discarded) |
+| sifrpc.o     | 11/22 + .data/.bss; _sceRpcGetPacket now EXACT -- relocaudit found it missing the reference's whole DIntr/EIntr bracket (real race: unconditional ei on exit) and stamping pre-increment packet ids; sceSifExecRequest 110/110 with the real 2.4 send-retry loops |
 | filestub.o   | retargeted to 2.4.2: .data/.rodata/.bss all EXACT, 5 fns exact, rest at matching counts (mixed 990721/991111 interim-builder texture).  Vintage content landed: single 1088B receive buffer (no bufdbl), one-word handshake, ungated brackets, MK-less NOWAIT arms, sceRead's 164B writeback, sceIoctl's ip0 static, struct-assign completions |
 | iopheap.o    | 4/6 + .data/.bss; no sceSifQuery* at this vintage (2.5 additions) |
 | eeloadfile.o | 15/18 + all sections (twins at 130/130 register-bijection texture); rsize-8 + epc-store-on-success behavior fixes |
@@ -188,9 +196,18 @@ members ship byte-exact).
 | libosd.o     | 6/6 EXACT (identical 2.4.2..3.0.3) |
 | exit.o       | 5/5 EXACT -- minimal pass-through wrappers (SetArg/_kExecArg are 2.5) |
 
-Milestone 2 is SOURCE-COMPLETE against the genuine 2.4.2 archive
-(plus one clearly-marked freesce compat member, QueryIntrContext.c,
-outside the reference set -- the 3.2-ee libstdc++ links against it).
+Milestone 2 is SOURCE-COMPLETE against the genuine 2.4.2 archive and
+AUDIT-CLEAN: `make kernl-audit` (relocaudit.py, added 2026-08-26 after
+the sifcmd runtime bug showed byte-ratios can hide semantic bugs)
+reports 0 STRONG findings across all 351 functions of all 20 real
+members; 265/351 are byte-exact under uniform 991111 (`make
+kernl-check`, now retargeted at the kernl242 extraction -- members
+with mixed interim-builder texture score higher per-function with
+990721 where documented).  padstub.o is dropped (dead since eestub
+retired; not in the reference archive).  Members freesce ships beyond
+the reference set, on purpose: InitMainThread/InitHeap/EnableInt
+(crt0 support -- SCE's crt0.s open-codes those syscalls) and
+QueryIntrContext.c (2.5-era API the 3.2-ee libstdc++ links against).
 The librw demoreel links against this tree's six libraries + crt +
 app.cmd with zero undefined symbols (libc/libm/libgcc from the
 toolchain), verified 2026-08-26.
