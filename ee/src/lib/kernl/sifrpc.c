@@ -324,33 +324,31 @@ _sceRpcGetPacket(_RpcData *rd)
 	_RpcPktHdr *pkt;
 	int len, i;
 
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
+	DIntr();
 
 	len = rd->pkttablen;
-	if (len > 0) {
-		pkt = rd->pkttab;
-		for (i = 0; i < len; i++, pkt = (_RpcPktHdr *)((char *)pkt + RPC_PACKET_SIZE)) {
-			if (!(pkt->recid & PACKET_F_ALLOC)) {
-				int pid = rd->pid;
+	pkt = rd->pkttab;
+	for (i = 0; i < len; i++, pkt = (_RpcPktHdr *)((char *)pkt + RPC_PACKET_SIZE)) {
+		if (!(pkt->recid & PACKET_F_ALLOC)) {
+			int pid, npid, id;
 
-				pkt->recid = (i << 16) | PACKET_F_CTAB | PACKET_F_ALLOC;
-				if (pid) {
-					rd->pid = pid + 1;
-				} else {
-					rd->pid = pid + 2;
-					pid = 1;
-				}
-				pkt->rpcid = pid;
-				pkt->pktaddr = pkt;
-				__asm__ volatile("ei" ::: "memory");
-				return pkt;
-			}
+			pkt->recid = (i << 16) | PACKET_F_CTAB | PACKET_F_ALLOC;
+			pid = rd->pid;
+			npid = pid + 1;
+			rd->pid = npid;
+			if (npid == 1) {
+				rd->pid = pid + 2;
+				id = 1;
+			} else
+				id = npid;
+			pkt->pktaddr = pkt;
+			pkt->rpcid = id;
+			EIntr();
+			return pkt;
 		}
 	}
 
-	__asm__ volatile("ei" ::: "memory");
+	EIntr();
 	return 0;
 }
 
