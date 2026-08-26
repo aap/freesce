@@ -57,16 +57,14 @@
  * `_iRotateThreadReadyQueue` -- moved to its own tiny member,
  * _iSuspendThread.c, once thread.c grew a real public iSuspendThread
  * wrapper to own the old name (see thread.c's own header comment).
- * Still open, blocked on a sibling member's own not-yet-attempted
- * diff-forward pass rather than anything in klib.c itself:
- * Exit/LoadExecPS2/ExecPS2/ExecOSD stay at their 2.0 names/shape -- the
- * real object renames them to _Exit/_LoadExecPS2/_ExecPS2/_ExecOSD
- * (same slots) and hands the public names to exit.o's real
- * SetArg/TerminateLibrary logic, not landed yet. print also renames to
- * _print in the real object; its sole current caller (glue.c's
- * print(buf)) has no relocation at all in the real 2.4 glue.o, meaning
- * glue.o's own diff-forward pass changes that call site's shape, not
- * just its callee's name -- not chased yet.
+ * Exit/LoadExecPS2/ExecPS2/ExecOSD renamed to _Exit/_LoadExecPS2/
+ * _ExecPS2/_ExecOSD (same slots) when exit.o's real SetArg/
+ * TerminateLibrary logic landed and took over the public names -- see
+ * exit.c.  Still open: print also renames to _print in the real
+ * object; its sole current caller (glue.c's print(buf)) has no
+ * relocation at all in the real 2.4 glue.o, meaning glue.o's own
+ * diff-forward pass changes that call site's shape, not just its
+ * callee's name -- not chased yet.
  *
  * Renamed at 2.0, same slot: Load->LoadExecPS2 (6), Exec->ExecPS2 (7),
  * ForceRead->SetOsdConfigParam2 (110), ForceWrite->GetOsdConfigParam2
@@ -147,7 +145,7 @@ RFU003(int a0, int a1, int a2, int a3)
  * wants `break code1,code2'. Both encode 0x03fffc0d, so this is the
  * same instruction in a spelling both accept. */
 __attribute__((noreturn)) void
-Exit(int n)
+_Exit(int n)
 {
 	(void)n;
 	__asm__ volatile("break 0x3ff,0x3f0" ::: "memory");
@@ -163,7 +161,7 @@ RFU005(int a0, int a1, int a2, int a3)
 }
 
 __attribute__((noreturn)) void
-LoadExecPS2(const char *path, int argc, char *argv[])
+_LoadExecPS2(const char *path, int argc, char *argv[])
 {
 	(void)path; (void)argc; (void)argv;
 	for(;;)
@@ -171,7 +169,7 @@ LoadExecPS2(const char *path, int argc, char *argv[])
 }
 
 int
-ExecPS2(void *entry, void *gp, int num_args, char *args[])
+_ExecPS2(void *entry, void *gp, int num_args, char *args[])
 {
 	(void)entry; (void)gp; (void)num_args; (void)args;
 	return 0;
@@ -940,7 +938,7 @@ sceSifGetReg(unsigned int reg)
 }
 
 __attribute__((noreturn)) void
-ExecOSD(int num_args, char *args[])
+_ExecOSD(int num_args, char *args[])
 {
 	(void)num_args; (void)args;
 	for(;;)
@@ -1019,7 +1017,7 @@ RFU003(int a0, int a1, int a2, int a3)
  * is 1.0's own 4-instruction shape, byte-exact against the reference,
  * and syscall 4 genuinely does not return on real hardware. */
 __attribute__((noreturn)) void
-Exit(int n)
+_Exit(int n)
 {
 	_fs_sc1(4, (int)n);
 }
@@ -1031,13 +1029,13 @@ RFU005(int a0, int a1, int a2, int a3)
 }
 
 __attribute__((noreturn)) void
-LoadExecPS2(const char *path, int argc, char *argv[])
+_LoadExecPS2(const char *path, int argc, char *argv[])
 {
 	_fs_sc3(6, (int)path, (int)argc, (int)argv);
 }
 
 int
-ExecPS2(void *entry, void *gp, int num_args, char *args[])
+_ExecPS2(void *entry, void *gp, int num_args, char *args[])
 {
 	return _fs_sc4(7, (int)entry, (int)gp, (int)num_args, (int)args);
 }
@@ -1730,7 +1728,7 @@ sceSifGetReg(unsigned int reg)
 }
 
 __attribute__((noreturn)) void
-ExecOSD(int num_args, char *args[])
+_ExecOSD(int num_args, char *args[])
 {
 	_fs_sc2(123, (int)num_args, (int)args);
 }
