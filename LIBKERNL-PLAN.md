@@ -576,9 +576,13 @@ of skipping the second call entirely when sendbuf==recvbuf. Most
 changed functions land EXACT or within the already-documented
 while-loop-rotation residual. Not landed: sceSifExecRequest's DMA-send
 tail still has a real, not-yet-traced retry-looking gap. `filestub.o`
-LANDED PARTIALLY (55dc9a2): by far the largest member in this bucket,
-12 -> 39 functions -- see "Progress, 2026-08-25: filestub.o's
-semaphore layer + _sceCallCode (partial)" below for the full writeup.
+**COMPLETE as of 2026-08-26** (55dc9a2 .. fe19840, eight commits): by
+far the largest member in this bucket, 12 -> 39 functions, all landed
+with .data/.rodata/.bss byte-exact -- see "Progress, 2026-08-26:
+filestub.o COMPLETE" below for the finale (including the parity-
+compiler correction that affects OTHER members' accepted residuals
+too), and the incremental "Progress, 2026-08-25" sections for the
+history.
 `.data` section fully EXACT (156B); the new semaphore layer
 (_fs_iob_semid/_fs_fsq_semid/_fs_semid), the shared _sceCallCode RPC
 dispatcher and the five thin wrappers it backs, new_iob/get_iob (_iob
@@ -1249,7 +1253,108 @@ not byte-exact. Remaining Milestone 2 carryover bucket beyond
 `diei.o`/`initsys.o` (from-scratch), and `exit.o` (still coupled to
 `klib.o`'s own remaining Exit-family rename).
 
-### `_sceFs_Rcv_Intr` structural findings (2026-08-25, not yet implemented)
+## Progress, 2026-08-26: filestub.o COMPLETE -- all 39 functions, all sections EXACT
+
+Finished the member in one sitting (freesce_24 commits 09e772d,
+fe19840). Two stories: a major methodology correction, then the
+remaining 13 functions.
+
+**The parity compiler was wrong all along.** The 2026-08-25 passes
+verified filestub.o's 2.4 content with the 2.96-ee-001003-1 compiler
+plus `-fno-optimize-sibling-calls` (see the now-corrected finding in
+[[freesce-re-method]]). The discriminating observation: the reference
+sibcalls `_sceFsSigSema` (a FRAMELESS `j SignalSema`) while calling
+the value-returning `sceRemove`-family wrappers with a plain
+jal+frame -- and 2.96 produces sibcalls for BOTH shapes at -O2 and
+NEITHER with the flag, so no 2.96 configuration can produce the
+reference. 2.9-ee (990721/991111, identical output here) produces
+exactly the reference's asymmetry as its default behavior: the
+criterion is value USE (a void-context tail call sibcalls
+framelessly, extern or static callee alike; a value-returning one
+never does -- confirmed by 4-way isolated test). Rebuilding with the
+project's default 990721 parity compiler and NO special flags:
+`get_iob`/`_sceFsSigSema`/`sceFsReset` went EXACT immediately, every
+other function tightened sharply, and the systematic "reference has
+bigger frames and more callee-saved registers" residual that the
+earlier passes had accepted as register-allocation texture
+evaporated -- it was a compiler-vintage artifact. Also ruled out
+along the way: the SN Systems ProDG 2.95.2/2.95.3 cc1.exe builds
+(runnable under wine; `sq/lq $31` save convention, wrong ABI), and
+`/usr/local/sce_24`'s own gcc-lib "2.95.3" native cc1, which is a
+mislabeled copy of 2.96 (self-identifies as such via `-V 2.95.3`).
+Implication for the OTHER 2.4 members landed earlier: any accepted
+frame-size/callee-saved-count residual from the 2026-08-25 passes
+(intr.o's landing note explicitly recommended the 2.96 compiler for
+new content!) deserves a 990721-vs-2.96 recheck in a future pass --
+several "accepted residuals" may dissolve the same way filestub's
+did.
+
+**New findings landed with the completion:**
+- `_sceFsWaitS` takes the caller's wire fno as a (unused) int
+  parameter and returns 0 -- every caller's `li $a0,<fno>` delay-slot
+  load is a real argument (sceOpen passes literal 0,
+  scePowerOffHandler 27), not scheduling noise.
+- `scePowerOffHandler`/`_sceFs_Poff_Intr` landed (the latter EXACT):
+  register/deliver a power-off callback via `_sif_FsPoff_Data` (a
+  real two-pointer struct now), the handler reading through its harg
+  parameter, with SCE's raw trailing `sync; ei` kept as-is.
+- `_sceFs_Rcv_Intr` essentially complete (224/226): the 16-byte
+  header is read as FOUR separate 4-byte memcpys (the lwl/lwr
+  word-pair pattern; a single 16-byte memcpy compiles to ldl/ldr
+  dword pairs instead -- isolated-test confirmed), and all five
+  completion shapes are implemented. **Selector == wire fno, proven:**
+  case 11 copies exactly sizeof(struct sce_dirent)=324 to the stashed
+  pointer (sceDread), case 12 exactly sizeof(struct sce_stat)=64
+  (sceGetstat), cases 23/25/26 are the 1024-capped variable copy
+  (sceDevctl/sceReadlink/sceIoctl2).
+- **`.rodata` went EXACT (109B)** once `_fswildcard`'s definition was
+  moved after `_sceFs_Rcv_Intr` (its "...." string follows the jump
+  table, fixing emission order). Since the 25-entry table is emitted
+  by the compiler FROM the switch, .rodata-exactness is machine proof
+  the switch's case structure matches SCE's source.
+- All 13 remaining functions landed: sceIoctl2 (fno 26, keeping SCE's
+  dead `[1052]` store), sceMkdir (7, a full _sceCallCode body
+  duplicate plus a flag word), sceFormat (14, the 3088-byte request
+  that finally explains _send_data's 3136B size), sceAddDrv (15,
+  raw word passthrough, -1 failure returns unlike every sibling's
+  -11, not declared in any SDK header we carry), sceGetstat (12) and
+  sceChstat (13) -- which use a DIFFERENT path-copy idiom (u_char
+  temp, plain bnez) than sceMkdir's direct-array-test (sll+bnezl):
+  different SCE hands, reproduced per-function -- sceRename (17, two
+  path copies, fixed 2060 ssize, truncation without clamping i),
+  sceSync (19, sceOpen's frame slots with [12] stale), sceMount (20,
+  NO NULL check on blkdevname where sceFormat HAS one), sceLseek64
+  (22, 64-bit offset at [16], rsize 8), sceDevctl (23, unsigned
+  length compares matching sifdev.h's uint32_t -- header types are
+  load-bearing for codegen), sceSymlink (24) and sceReadlink (25).
+- **Two more SCE fingerprints reproduced faithfully:** sceSymlink AND
+  sceReadlink both call `_sceFsWaitS(17)` -- they were cloned from
+  sceRename and the wait-code argument never updated. And sceDread's
+  RPC-failure path calls WaitSema on the never-signaled completion
+  semaphore (a deadlock + leak) where every sibling calls DeleteSema
+  (landed in 09e772d).
+- `_fs_version` gained its real 2.4 body (36/36, 0.94): the "...."
+  wildcard escape on either side, result normalized to 0/1 --
+  eeloadfile.o's _lf_version pattern exactly, and the consumer that
+  explains `_fswildcard`'s existence.
+- The whole file was reordered into the reference object's .text
+  order (scripted, verified by line-multiset comparison), which
+  eliminated the handler forward declarations and put every
+  definition where SCE's source must have had it.
+
+**Final state:** all 39 functions present and verified against the
+sce_24 reference under the default parity compiler with no special
+flags; 4 functions (`get_iob`, `_sceFsSigSema`, `_sceFs_Poff_Intr`,
+`sceFsReset`) fully EXACT and `.data`/`.rodata`/`.bss` all EXACT;
+every other function within ±8 instructions with register-allocation
+texture only -- the one substantive open item is sceOpen's `...`
+prologue spilling 4 FPRs the reference doesn't (three C spellings
+tried). Full `make all` clean. Possible future refinement, not a
+correctness gap: a direct cross-check of the 5 functions where the
+2.4.2 disc (DTL-S2324) differs from sce_24
+(sceFsInit/sceRead/sceIoctl/scePowerOffHandler/_sceFs_Rcv_Intr).
+
+### `_sceFs_Rcv_Intr` structural findings (2026-08-25, superseded -- implemented 2026-08-26, see above)
 
 Spent the rest of this session's budget mapping this function's shape
 rather than guessing an implementation -- it is the shared SIF cmd
