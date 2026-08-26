@@ -75,7 +75,11 @@ DisableIntc(int intc)
 	unsigned int flag;
 	int rv;
 
-	flag = _fs_eie();
+	/* open-coded rather than flag = _fs_eie(): masking the SAME
+	 * variable the asm wrote lets the status read coalesce straight
+	 * into flag's register, matching the reference's mfc0-into-s0 */
+	__asm__ volatile("mfc0 %0, $12" : "=r"(flag));
+	flag &= 0x00010000;
 	if (flag)
 		DIntr();
 	rv = _DisableIntc(intc);
@@ -91,7 +95,11 @@ EnableIntc(int intc)
 	unsigned int flag;
 	int rv;
 
-	flag = _fs_eie();
+	/* open-coded rather than flag = _fs_eie(): masking the SAME
+	 * variable the asm wrote lets the status read coalesce straight
+	 * into flag's register, matching the reference's mfc0-into-s0 */
+	__asm__ volatile("mfc0 %0, $12" : "=r"(flag));
+	flag &= 0x00010000;
 	if (flag)
 		DIntr();
 	rv = _EnableIntc(intc);
@@ -107,7 +115,11 @@ DisableDmac(int dmac)
 	unsigned int flag;
 	int rv;
 
-	flag = _fs_eie();
+	/* open-coded rather than flag = _fs_eie(): masking the SAME
+	 * variable the asm wrote lets the status read coalesce straight
+	 * into flag's register, matching the reference's mfc0-into-s0 */
+	__asm__ volatile("mfc0 %0, $12" : "=r"(flag));
+	flag &= 0x00010000;
 	if (flag)
 		DIntr();
 	rv = _DisableDmac(dmac);
@@ -123,7 +135,11 @@ EnableDmac(int dmac)
 	unsigned int flag;
 	int rv;
 
-	flag = _fs_eie();
+	/* open-coded rather than flag = _fs_eie(): masking the SAME
+	 * variable the asm wrote lets the status read coalesce straight
+	 * into flag's register, matching the reference's mfc0-into-s0 */
+	__asm__ volatile("mfc0 %0, $12" : "=r"(flag));
+	flag &= 0x00010000;
 	if (flag)
 		DIntr();
 	rv = _EnableDmac(dmac);

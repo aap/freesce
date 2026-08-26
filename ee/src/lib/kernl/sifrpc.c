@@ -232,83 +232,6 @@ static void _request_rdata(void *packet, void *data);
  * packet allocation
  * ------------------------------------------------------------------ */
 
-/* Client-side allocator: scan a table of RPC_PACKET_SIZE slots for one
- * whose rec_id doesn't have PACKET_F_ALLOC set, claim it, and stamp in
- * a fresh pid.  2.0 drops 1.0's second-table fallback scan (unused1/
- * unused2 never pointed anywhere real in 1.0 either -- see the struct
- * comment above) and, on finding a free slot, stamps recid with the
- * slot's own index (upper 16 bits) plus PACKET_F_CTAB in place of 1.0's
- * plain `|= PACKET_F_ALLOC' -- see the "2.0 changes" note at the top of
- * this file for what reads that index back out. */
-static void *
-_sceRpcGetPacket(_RpcData *rd)
-{
-	_RpcPktHdr *pkt;
-	int len, i;
-
-	do {
-		__asm__ volatile("di\n\tsync.p" ::: "memory");
-	} while (_fs_eie());
-
-	len = rd->pkttablen;
-	if (len > 0) {
-		pkt = rd->pkttab;
-		for (i = 0; i < len; i++, pkt = (_RpcPktHdr *)((char *)pkt + RPC_PACKET_SIZE)) {
-			if (!(pkt->recid & PACKET_F_ALLOC)) {
-				int pid = rd->pid;
-
-				pkt->recid = (i << 16) | PACKET_F_CTAB | PACKET_F_ALLOC;
-				if (pid) {
-					rd->pid = pid + 1;
-				} else {
-					rd->pid = pid + 2;
-					pid = 1;
-				}
-				pkt->rpcid = pid;
-				pkt->pktaddr = pkt;
-				__asm__ volatile("ei" ::: "memory");
-				return pkt;
-			}
-		}
-	}
-
-	__asm__ volatile("ei" ::: "memory");
-	return 0;
-}
-
-static void
-_sceRpcFreePacket(void *packet)
-{
-	_RpcPktHdr *pkt = packet;
-
-	pkt->recid &= ~PACKET_F_ALLOC;
-	pkt->rpcid = 0;
-}
-
-/* Server-side allocator: a plain ring buffer, no free/busy tracking --
- * the caller is trusted to be done with a slot 32 allocations later. */
-static void *
-_sceRpcGetFPacket(_RpcData *rd)
-{
-	int idx = rd->rdataidx % rd->rdatatablen;
-
-	rd->rdataidx = idx + 1;
-	return (char *)rd->rdatatab + idx * RPC_PACKET_SIZE;
-}
-
-/* NEW at 2.0: a per-client-slot counterpart to _sceRpcGetFPacket, used
- * for CALL responses (see sceSifExecRequest) so a response goes to the
- * slot matching the client's own request-packet index instead of
- * always cycling through the shared ctab ring -- falls back to the
- * original allocator when the index is invalid or out of range. */
-static void *
-_sceRpcGetFPacket2(_RpcData *rd, int idx)
-{
-	if (idx < 0 || idx >= rd->ctablen)
-		return _sceRpcGetFPacket(rd);
-	return (char *)rd->ctab + idx * RPC_PACKET_SIZE;
-}
-
 /* ------------------------------------------------------------------ *
  * init/exit
  * ------------------------------------------------------------------ */
@@ -387,6 +310,83 @@ sceSifExitRpc(void)
 	_sceSifInitCheck = 0;
 }
 
+/* Client-side allocator: scan a table of RPC_PACKET_SIZE slots for one
+ * whose rec_id doesn't have PACKET_F_ALLOC set, claim it, and stamp in
+ * a fresh pid.  2.0 drops 1.0's second-table fallback scan (unused1/
+ * unused2 never pointed anywhere real in 1.0 either -- see the struct
+ * comment above) and, on finding a free slot, stamps recid with the
+ * slot's own index (upper 16 bits) plus PACKET_F_CTAB in place of 1.0's
+ * plain `|= PACKET_F_ALLOC' -- see the "2.0 changes" note at the top of
+ * this file for what reads that index back out. */
+static void *
+_sceRpcGetPacket(_RpcData *rd)
+{
+	_RpcPktHdr *pkt;
+	int len, i;
+
+	do {
+		__asm__ volatile("di\n\tsync.p" ::: "memory");
+	} while (_fs_eie());
+
+	len = rd->pkttablen;
+	if (len > 0) {
+		pkt = rd->pkttab;
+		for (i = 0; i < len; i++, pkt = (_RpcPktHdr *)((char *)pkt + RPC_PACKET_SIZE)) {
+			if (!(pkt->recid & PACKET_F_ALLOC)) {
+				int pid = rd->pid;
+
+				pkt->recid = (i << 16) | PACKET_F_CTAB | PACKET_F_ALLOC;
+				if (pid) {
+					rd->pid = pid + 1;
+				} else {
+					rd->pid = pid + 2;
+					pid = 1;
+				}
+				pkt->rpcid = pid;
+				pkt->pktaddr = pkt;
+				__asm__ volatile("ei" ::: "memory");
+				return pkt;
+			}
+		}
+	}
+
+	__asm__ volatile("ei" ::: "memory");
+	return 0;
+}
+
+static void
+_sceRpcFreePacket(void *packet)
+{
+	_RpcPktHdr *pkt = packet;
+
+	pkt->recid &= ~PACKET_F_ALLOC;
+	pkt->rpcid = 0;
+}
+
+/* Server-side allocator: a plain ring buffer, no free/busy tracking --
+ * the caller is trusted to be done with a slot 32 allocations later. */
+static void *
+_sceRpcGetFPacket(_RpcData *rd)
+{
+	int idx = rd->rdataidx % rd->rdatatablen;
+
+	rd->rdataidx = idx + 1;
+	return (char *)rd->rdatatab + idx * RPC_PACKET_SIZE;
+}
+
+/* NEW at 2.0: a per-client-slot counterpart to _sceRpcGetFPacket, used
+ * for CALL responses (see sceSifExecRequest) so a response goes to the
+ * slot matching the client's own request-packet index instead of
+ * always cycling through the shared ctab ring -- falls back to the
+ * original allocator when the index is invalid or out of range. */
+static void *
+_sceRpcGetFPacket2(_RpcData *rd, int idx)
+{
+	if (idx < 0 || idx >= rd->ctablen)
+		return _sceRpcGetFPacket(rd);
+	return (char *)rd->ctab + idx * RPC_PACKET_SIZE;
+}
+
 /* ------------------------------------------------------------------ *
  * command handlers -- registered on sceSifInitCmd's DMAC5 interrupt
  * dispatch, run in interrupt context
@@ -402,17 +402,27 @@ _request_end(void *packet, void *data)
 
 	(void)data;
 
-	if (request->cid == SIF_CMDC_RPC_CALL) {
+	/* The reference compiles this as a balanced case tree (== CALL,
+	 * > CALL -> default, == BIND) with every arm loading cd
+	 * separately and laid out after the tests -- a switch, from a
+	 * compiler build whose case-tree threshold covers 2 cases;
+	 * neither available 2.9-ee binary trees it (both emit the
+	 * sequential compares below), an accepted vintage residual. */
+	switch (request->cid) {
+	case SIF_CMDC_RPC_CALL:
 		cd = request->cd;
 		if (cd->func)
 			cd->func(cd->para);
-	} else if (request->cid == SIF_CMDC_RPC_BIND) {
+		break;
+	case SIF_CMDC_RPC_BIND:
 		cd = request->cd;
 		cd->serve = request->sd;
 		cd->buff = request->buf;
 		cd->gp = request->cbuf;
-	} else {
+		break;
+	default:
 		cd = request->cd;
+		break;
 	}
 
 	if (cd->rpcd.sema_id >= 0)
@@ -420,6 +430,69 @@ _request_end(void *packet, void *data)
 
 	_sceRpcFreePacket(cd->rpcd.paddr);
 	cd->rpcd.paddr = 0;
+}
+
+/* Command 0x8000000c: an EE-side sceSifGetOtherData's request -- just
+ * echoes the transfer straight back via SIF_CMDC_RPC_END, no server
+ * lookup needed. */
+static void
+_request_rdata(void *packet, void *data)
+{
+	_OtherDataPkt *rdata = packet;
+	_RendPkt *rend = _sceRpcGetFPacket(data);
+
+	rend->pktaddr = rdata->pktaddr;
+	rend->cd = (sceSifClientData *)rdata->recvbuf;
+	rend->cid = SIF_CMDC_RPC_RDATA;
+
+	isceSifSendCmd(SIF_CMDC_RPC_END, rend, RPC_PACKET_SIZE, rdata->src,
+	    rdata->dest, rdata->size);
+}
+
+int
+sceSifGetOtherData(sceSifReceiveData *rd, void *src, void *dest, int size, uint32_t mode)
+{
+	_OtherDataPkt *other;
+
+	other = _sceRpcGetPacket(&_data_table);
+	if (!other)
+		return -1;
+
+	rd->rpcd.paddr = other;
+	rd->rpcd.pid = other->rpcid;
+	other->src = src;
+	other->dest = dest;
+	other->size = size;
+	other->pktaddr = other;
+	other->recvbuf = rd;
+
+	if (!(mode & SIF_RPCM_NOWAIT)) {
+		struct SemaParam sp;
+
+		sp.maxCount = 1;
+		sp.initCount = 0;
+		rd->rpcd.sema_id = CreateSema(&sp);
+		if (rd->rpcd.sema_id < 0) {
+			_sceRpcFreePacket(other);
+			return -3;
+		}
+		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0)) {
+			_sceRpcFreePacket(other);
+			DeleteSema(rd->rpcd.sema_id);
+			return -2;
+		}
+	} else {
+		rd->rpcd.sema_id = -1;
+		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0)) {
+			_sceRpcFreePacket(other);
+			return -2;
+		}
+		return 0;
+	}
+
+	WaitSema(rd->rpcd.sema_id);
+	DeleteSema(rd->rpcd.sema_id);
+	return 0;
 }
 
 static sceSifServeData *
@@ -466,56 +539,6 @@ _request_bind(void *packet, void *data)
 	}
 
 	isceSifSendCmd(SIF_CMDC_RPC_END, rend, RPC_PACKET_SIZE, 0, 0, 0);
-}
-
-/* Command 0x8000000a: an EE-side sceSifCallRpc's request -- queue it on
- * the bound server's data queue and wake the server thread, if it's not
- * already busy with a previous request. */
-static void
-_request_call(void *packet, void *data)
-{
-	_CallPkt *request = packet;
-	sceSifServeData *sd = request->sd;
-	sceSifQueueData *base = sd->base;
-
-	(void)data;
-
-	if (base->start)
-		base->end->next = sd;
-	else
-		base->start = sd;
-	base->end = sd;
-
-	sd->paddr = request->pktaddr;
-	sd->client = request->cd;
-	sd->fno = request->rpcnum;
-	sd->size = request->sendsize;
-	sd->receive = request->recvbuf;
-	sd->rsize = request->recvsize;
-	sd->rmode = request->rmode;
-	sd->rid = request->recid;
-
-	if (base->key < 0 || base->active != 0)
-		return;
-
-	iWakeupThread(base->key);
-}
-
-/* Command 0x8000000c: an EE-side sceSifGetOtherData's request -- just
- * echoes the transfer straight back via SIF_CMDC_RPC_END, no server
- * lookup needed. */
-static void
-_request_rdata(void *packet, void *data)
-{
-	_OtherDataPkt *rdata = packet;
-	_RendPkt *rend = _sceRpcGetFPacket(data);
-
-	rend->pktaddr = rdata->pktaddr;
-	rend->cd = (sceSifClientData *)rdata->recvbuf;
-	rend->cid = SIF_CMDC_RPC_RDATA;
-
-	isceSifSendCmd(SIF_CMDC_RPC_END, rend, RPC_PACKET_SIZE, rdata->src,
-	    rdata->dest, rdata->size);
 }
 
 /* ------------------------------------------------------------------ *
@@ -568,50 +591,37 @@ sceSifBindRpc(sceSifClientData *cd, uint32_t sid, uint32_t mode)
 	return 0;
 }
 
-int
-sceSifGetOtherData(sceSifReceiveData *rd, void *src, void *dest, int size, uint32_t mode)
+/* Command 0x8000000a: an EE-side sceSifCallRpc's request -- queue it on
+ * the bound server's data queue and wake the server thread, if it's not
+ * already busy with a previous request. */
+static void
+_request_call(void *packet, void *data)
 {
-	_OtherDataPkt *other;
+	_CallPkt *request = packet;
+	sceSifServeData *sd = request->sd;
+	sceSifQueueData *base = sd->base;
 
-	other = _sceRpcGetPacket(&_data_table);
-	if (!other)
-		return -1;
+	(void)data;
 
-	rd->rpcd.paddr = other;
-	rd->rpcd.pid = other->rpcid;
-	other->src = src;
-	other->dest = dest;
-	other->size = size;
-	other->pktaddr = other;
-	other->recvbuf = rd;
+	if (base->start)
+		base->end->next = sd;
+	else
+		base->start = sd;
+	base->end = sd;
 
-	if (!(mode & SIF_RPCM_NOWAIT)) {
-		struct SemaParam sp;
+	sd->paddr = request->pktaddr;
+	sd->client = request->cd;
+	sd->fno = request->rpcnum;
+	sd->size = request->sendsize;
+	sd->receive = request->recvbuf;
+	sd->rsize = request->recvsize;
+	sd->rmode = request->rmode;
+	sd->rid = request->recid;
 
-		sp.maxCount = 1;
-		sp.initCount = 0;
-		rd->rpcd.sema_id = CreateSema(&sp);
-		if (rd->rpcd.sema_id < 0) {
-			_sceRpcFreePacket(other);
-			return -3;
-		}
-		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0)) {
-			_sceRpcFreePacket(other);
-			DeleteSema(rd->rpcd.sema_id);
-			return -2;
-		}
-	} else {
-		rd->rpcd.sema_id = -1;
-		if (!sceSifSendCmd(SIF_CMDC_RPC_RDATA, other, RPC_PACKET_SIZE, 0, 0, 0)) {
-			_sceRpcFreePacket(other);
-			return -2;
-		}
-		return 0;
-	}
+	if (base->key < 0 || base->active != 0)
+		return;
 
-	WaitSema(rd->rpcd.sema_id);
-	DeleteSema(rd->rpcd.sema_id);
-	return 0;
+	iWakeupThread(base->key);
 }
 
 int
@@ -867,9 +877,13 @@ sceSifExecRequest(sceSifServeData *sd)
 	rend->cd = sd->client;
 	rend->cid = SIF_CMDC_RPC_CALL;
 
+	/* 2.4: both send paths RETRY until the packet actually queues (the
+	 * send id is discarded -- nothing stores sd->rid any more), the DMA
+	 * path with the same 0x100000 delay-spin _lf_bind uses. */
 	if (sd->rmode) {
-		sd->rid = sceSifSendCmd(SIF_CMDC_RPC_END, rend, RPC_PACKET_SIZE,
-		    rec, sd->receive, rsize);
+		while (sceSifSendCmd(SIF_CMDC_RPC_END, rend, RPC_PACKET_SIZE,
+		    rec, sd->receive, rsize) == 0)
+			;
 		return;
 	}
 
@@ -878,6 +892,7 @@ sceSifExecRequest(sceSifServeData *sd)
 	{
 		sceSifDmaData dmat[2];
 		int n = 0;
+		int j, r;
 
 		if (rsize > 0) {
 			dmat[n].data = (unsigned int)rec;
@@ -892,7 +907,15 @@ sceSifExecRequest(sceSifServeData *sd)
 		dmat[n].mode = 0;
 		n++;
 
-		sd->rid = sceSifSetDma(dmat, n);
+		do {
+			r = sceSifSetDma(dmat, n);
+			if (r == 0) {
+				j = 0x100000;
+				do {
+					j--;
+				} while (j != -1);
+			}
+		} while (r == 0);
 	}
 }
 

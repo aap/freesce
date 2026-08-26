@@ -236,6 +236,14 @@ sceSifInitCmd(void)
 	}
 }
 
+void
+sceSifExitCmd(void)
+{
+	DisableDmac(5);
+	RemoveDmacHandler(5, sif0_handleid);
+	_cmd_init_check = 0;
+}
+
 sceSifCmdData *
 sceSifSetCmdBuffer(sceSifCmdData *table, int count)
 {
@@ -476,12 +484,4 @@ sceSifWriteBackDCache(const void *ptr, int size)
 		:
 		: "r"(ptr), "r"(size)
 		: "$8", "$9", "$10", "$11", "$25", "memory");
-}
-
-void
-sceSifExitCmd(void)
-{
-	DisableDmac(5);
-	RemoveDmacHandler(5, sif0_handleid);
-	_cmd_init_check = 0;
 }

@@ -73,7 +73,7 @@ _fs_tagaddr(unsigned int mask)
 	return v;
 }
 
-static void
+void
 _sceSDC(unsigned int lo, unsigned int hi)
 {
 	int a2;
@@ -104,7 +104,28 @@ _sceSDC(unsigned int lo, unsigned int hi)
 	}
 }
 
-static void
+void
+SyncDCache(void *start, void *end)
+{
+	unsigned int flag;
+
+	/* open-coded, masking the same variable -- see intr.c */
+	__asm__ volatile("mfc0 %0, $12" : "=r"(flag));
+	flag &= 0x00010000;
+	if (flag)
+		DIntr();
+	_sceSDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
+	if (flag)
+		EIntr();
+}
+
+void
+iSyncDCache(void *start, void *end)
+{
+	_sceSDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
+}
+
+void
 _sceIDC(unsigned int lo, unsigned int hi)
 {
 	int a2;
@@ -136,30 +157,13 @@ _sceIDC(unsigned int lo, unsigned int hi)
 }
 
 void
-SyncDCache(void *start, void *end)
-{
-	unsigned int flag;
-
-	flag = _fs_eie();
-	if (flag)
-		DIntr();
-	_sceSDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
-	if (flag)
-		EIntr();
-}
-
-void
-iSyncDCache(void *start, void *end)
-{
-	_sceSDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);
-}
-
-void
 InvalidDCache(void *start, void *end)
 {
 	unsigned int flag;
 
-	flag = _fs_eie();
+	/* open-coded, masking the same variable -- see intr.c */
+	__asm__ volatile("mfc0 %0, $12" : "=r"(flag));
+	flag &= 0x00010000;
 	if (flag)
 		DIntr();
 	_sceIDC((unsigned int)start & ~0x3f, (unsigned int)end & ~0x3f);

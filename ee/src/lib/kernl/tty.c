@@ -227,40 +227,6 @@ sceTtyHandler(int event, int param, void *opt)
 	}
 }
 
-/* ------------------------------------------------------------------ *
- * the public entries
- * ------------------------------------------------------------------ */
-
-int
-sceTtyInit(void)
-{
-	TtyInfo *ti = &tinfo;
-	TtyPacket *w;
-
-	FlushCache(0);
-	ti->socket = sceDeci2Open(TTY_PROTO, ti, sceTtyHandler);
-	if(ti->socket < 0)
-		return 0;
-
-	ti->busy = 0;
-	ti->wlen = 0;
-	ti->racc = 0;
-	ti->rbuf = (TtyPacket *)UNCACHED(rbuf);
-	w = (TtyPacket *)UNCACHED(wbuf);
-	ti->wptr = (unsigned char *)w;
-
-	/* the outgoing header never changes after this; only hdr.len does,
-	 * and sceTtyWrite sets it per packet */
-	w->hdr.proto = TTY_PROTO;
-	w->hdr.src = 'E';		/* Emotion Engine */
-	w->hdr.dest = 'H';		/* Host           */
-	w->hdr.rsvd = 0;
-	w->port = 0;
-
-	ti->q = QueueInit(QSIZE);
-	return 1;
-}
-
 int
 sceTtyWrite(const void *buf, unsigned int len)
 {
@@ -334,6 +300,40 @@ sceTtyRead(void *buf, unsigned int len)
 			return n + 1;		/* a line ends the read */
 	}
 	return n;
+}
+
+/* ------------------------------------------------------------------ *
+ * the public entries
+ * ------------------------------------------------------------------ */
+
+int
+sceTtyInit(void)
+{
+	TtyInfo *ti = &tinfo;
+	TtyPacket *w;
+
+	FlushCache(0);
+	ti->socket = sceDeci2Open(TTY_PROTO, ti, sceTtyHandler);
+	if(ti->socket < 0)
+		return 0;
+
+	ti->busy = 0;
+	ti->wlen = 0;
+	ti->racc = 0;
+	ti->rbuf = (TtyPacket *)UNCACHED(rbuf);
+	w = (TtyPacket *)UNCACHED(wbuf);
+	ti->wptr = (unsigned char *)w;
+
+	/* the outgoing header never changes after this; only hdr.len does,
+	 * and sceTtyWrite sets it per packet */
+	w->hdr.proto = TTY_PROTO;
+	w->hdr.src = 'E';		/* Emotion Engine */
+	w->hdr.dest = 'H';		/* Host           */
+	w->hdr.rsvd = 0;
+	w->port = 0;
+
+	ti->q = QueueInit(QSIZE);
+	return 1;
 }
 
 #endif
