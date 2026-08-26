@@ -341,8 +341,15 @@ extern int sceSifAddRebootNotifyHandler(uint32_t pos,
         sceSifRebootNotifyHandler pFunc, void *data);
 extern int sceSifRemoveRebootNotifyHandler(uint32_t pos);
 
-#define IOP_IMAGE_FILE "IOPRP300.IMG"
-#define IOP_IMAGE_file "ioprp300.img"
+/* The IOP replacement image this SDK vintage boots.  Documented
+ * deviation from the reference header: SCE's own 2.4.2 sifdev.h
+ * (DTL-S2324) also says "IOPRP300.IMG" here -- naming a file that
+ * release does not ship (its modules directory carries
+ * ioprp24/241/242 only), so SCE's define is stale or tracks the
+ * IOP-side release numbering.  freesce points it at the image the
+ * 2.4.2 disc actually provides. */
+#define IOP_IMAGE_FILE "IOPRP242.IMG"
+#define IOP_IMAGE_file "ioprp242.img"
 
 #if defined(_LANGUAGE_C_PLUS_PLUS)||defined(__cplusplus)||defined(c_plusplus)
 }
