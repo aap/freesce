@@ -240,3 +240,36 @@ these can be picked up standalone:
 - `~/src/freesce_24` -- `sdk-2.4`, dedicated worktree for this effort.
 - `~/src/freesce-docs` -- `docs`, this file and `LIBKERNL-PLAN.md` live
   here; check it out alongside whichever source worktree is active.
+
+## IOP side for the demoreel (2026-08-26, after the EE side ran)
+
+What the built ELFs do today: `demoreel.elf` (host build) does NO IOP
+reboot -- it loads `host0:/usr/local/sce/iop/modules/sio2man.irx` then
+`padman.irx` (the 3.0.3 modules) onto whatever IOP kernel is already
+up.  `demoreel_cd.elf` reboots with `cdrom0:\MODULES\IOPRP300.IMG`
+(baked into the binary; `IOP_IMAGE_FILE` has no definition in the
+current Makefile, so a fresh CD rebuild needs
+`-DIOP_IMAGE_FILE='"IOPRP242.IMG"'` added).
+
+The 2.4.2-vintage set, all on the DTL-S2324 disc under
+`2.4.2/tlibs 2.4.2-1/sce/iop/modules/`: `sio2man.irx` (module version
+2.5), `padman.irx` (4.3), and `ioprp242.img` (plus ioprp24/241).
+Always load sio2man+padman as a matched pair from one directory.
+
+Pad protocol compatibility, verified from the objects: libpad's ONLY
+gate is padman's MAJOR version == 4 -- 2.4.2's padman is 4.3 and
+3.0.3's is 4.34, so freesce's libpad accepts both.  The 2.4.2 EE
+libpad.o's .text is BYTE-IDENTICAL to the sce_24 (2.5) one (only the
+"PsIIlibpad 2410"/"2500" data blob differs), binds the same RPC ids
+(0x80000100/0x80000101) and does the same version-4 check; 3.0.3 adds
+only scePadSetDmaCallback/scePadSetFlushRate/_pad_intr_hdr on top.
+So freesce's 3.0.3-shape libpad is a compatible superset of 2.4.2's
+-- it works against either padman.
+
+libcdvd: SCE changed only cdvd000.o (the init member) and cdvd021.o
+(_sceCdSetTimeout) between 2.4.2 and the sce_24 disc -- 47/49 members
+byte-identical, cdvdfsv bind ids (0x8000059x) stable -- so freesce's
+3.0.3-shape libcdvd is compatible with a 2.4-era IOP for everything
+the demoreel touches.  An honest-2.4.2 pass on libpad/libcdvd later
+means: trim libpad's 3 extra functions + the version blob, and
+backport cdvd000/cdvd021 -- small, well-scoped.
