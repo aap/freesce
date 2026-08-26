@@ -348,7 +348,7 @@ crt: $(CRTOBJS) $(CRTSKYOBJS)
 #                      Exit becomes break 0xffff0, ei becomes a no-op
 # The Makefile always builds the crt and libkernl objects alongside the
 # libraries; install both flavours (see `make install` / SDK layout).
-KERNLFUNCS = InitMainThread InitHeap InitSys EnableInt \
+KERNLFUNCS = InitMainThread InitHeap initsys EnableInt \
              diei \
              _EnableIntc _DisableIntc _EnableDmac _DisableDmac \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
