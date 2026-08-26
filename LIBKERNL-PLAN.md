@@ -148,7 +148,16 @@ method, decisions.  Update as members land.
   symbol set). Only `padstub.o` has no 2.0 counterpart at all (2.0
   drops the pad-backend stub with no replacement identified yet) and
   so stays 1.0-vintage; see the mix column in the 2.0 status table.
-- **Milestone 2 (2.4 diff-forward) is IN PROGRESS.** `alarm.o`/
+- **Milestone 2 (2.4 diff-forward) is MEMBER-COMPLETE as of
+  2026-08-26**: all 22 members of the real 2.4 libkernl.a have their
+  2.4-shape sources landed.  8 fully byte-exact (deci2, initsys,
+  tlbfunc, tlbtrap, alarm, libosd, exit, iopinfo), klib.o at 123/126
+  with every 2.4 rename in, the rest structural at documented landing
+  quality -- see "Progress, 2026-08-26 (continued): MILESTONE 2
+  MEMBER-COMPLETE" below for the full tally, the parity-compiler
+  resolution (991111 is the 2.4-era builder), and the new
+  source-shape idioms.  The paragraph below is the earlier
+  in-progress record, kept for history.  `alarm.o`/
   `libosd.o` landed 2026-08-24 (89eb25e on `sdk-2.4`), both zero-diff
   3.0.3-identical carryovers. `klib.o` got its first real 2.4 work
   2026-08-25 (66acf51): SetAlarm/ReleaseAlarm/iSetAlarm/iReleaseAlarm
@@ -1418,6 +1427,116 @@ Next step for whoever picks this up: reverse `sceRead` fully first
 the known, most complete case (jump value 2) and gives a concrete
 anchor for both `header[8]`'s dest-pointer meaning and the tail's
 semaphore-signal path in a case that's easy to test end-to-end.
+
+## Progress, 2026-08-26 (continued): MILESTONE 2 MEMBER-COMPLETE -- all 22 members landed
+
+One sitting (freesce_24 commits 42cd32b, b2fa246, 2907965, c1e0851,
+16f0441) finished every remaining Milestone 2 member.  All 22 members
+of the real 2.4 libkernl.a now have their 2.4-shape sources landed.
+
+**Fully byte-exact members (8):** `deci2.o` (10/10 -- the 2.4 object
+is byte-identical to 2.0's in every section AND all relocations;
+verified end-to-end against the 2.4 reference directly, the first of
+the wrongly-scoped "needs work" 15 to turn out genuinely free),
+`initsys.o` (9/9 + .data, and the SHIPPED object is md5-identical to
+SCE's since the installed toolchain IS the parity compiler),
+`tlbfunc.o` (19/19 + .data 1612B + .rodata), `tlbtrap.o` (3/3,
+re-verified after its symbols gained their 2.4 underscore prefixes),
+`alarm.o` (5/5) and `libosd.o` (6/6) (both retroactively completed --
+see the loop finding below), `exit.o` (9/9 + .data + .rodata), and the
+empty `iopinfo.o`.
+
+**The parity-compiler story settles properly.**  initsys.o pinned the
+2.4-era builder: 2.9-ee-991111-01, the very compiler the SDK ships
+(the 2.4.2 disc's own tool_chain/ee9911 is byte-for-byte that
+version; its cc1 differs from freesce's rebuilt one only as a binary,
+not in behavior).  A systematic recheck sweep of every landed member
+under BOTH 990721 and 991111 confirmed 991111 >= 990721 everywhere,
+dramatically so for the new-at-2.4 content (eeloadfile 2->7 before
+the source work, iopheap 7->9, initsys 5/9->9/9).  Two refinements to
+the toolchain notes: 991111 DOES emit frame-ful sibling calls
+(_InitSys's tail into InitTLBFunctions) -- the old "991111's calls.c
+gate refuses" claim held only for 1.0's serialPutchar probe shape --
+and 991111 added `mips_r5900_lengthen_loops` (confirmed from the
+ee-gcc repo diff between the two branches), the R5900 short-loop
+erratum padder whose nops are visible verbatim in the references
+(_lf_bind's delay-spin carries exactly its four pads; 3.0.3's diei.o
+is 2.4's byte-identical code plus two of them -- the cleanest
+same-source/two-compilers pair in the archive).
+
+**New source-shape idioms that produced the exactness, all
+transferable:**
+
+- An UNSIGNED loop counter keeps SCE's install loops counting up
+  (`li; sltiu; bnezl`); a signed one gets reversed to a `bgezl`
+  down-count by 2.9-ee's loop optimizer.  Found in tlbfunc.o's
+  InitTLBFunctions; instantly dissolved alarm.c's and libosd.c's
+  documented "irreproducible up-count" residuals.
+- A `void` setup()/helper (discarding the raw syscall's value) frees
+  $v0 for the loop's comparison temp -- the last delta in those same
+  three loops.
+- InitTLB32MB keeps its TLB index pinned in $25/t9 as a LOCAL REGISTER
+  VARIABLE, live ACROSS the raw-syscall calls -- legal because the
+  4-instruction stubs clobber only $2/$3 and the kernel preserves the
+  rest.  SCE clearly knew their own ABI; without the pin the function
+  burns an extra callee-saved pair.
+- Out-of-line arms at the function END, written as goto-label blocks
+  after the main return (`goto wait; ... wait: spin; goto retry;`),
+  are how the references' early-exit/retry/no-args layouts happen
+  (diei.o's DIntr hunt mapped the pattern; _lf_bind then landed EXACT
+  with it, and exit.c/initsys.c's guarded do-whiles are its cousins).
+
+**exit.o + klib.o completion:** exit.o (SetArg marshals argc/argv into
+the kernel arg area via a BYTE-copying kCopy variant, argc clamped to
+15, strings packed from +64; TerminateLibrary tail-calls tlbfunc.o's
+new InitTLB; Exit/LoadExecPS2/ExecOSD end in frame-restored sibcalls
+to klib's renamed raw slots, ExecPS2 returns _ExecPS2's value) landed
+9/9 EXACT first-try plus one idiom pass (the mixed pointer/direct
+SysEntry access and a separate argv iterator, both filestub-era
+lessons).  klib.o's remaining renames all done: _Exit/_ExecPS2/
+_LoadExecPS2/_ExecOSD with exit.o, then print -> _print (glue.o's own
+landing had already dropped the public name's last caller).  klib.o
+verifies 123/126 -- every 2.4 name change is in; the 3 residuals are
+the eternal SetGsCrt/SetAlarm/iSetAlarm width-safety class.
+
+**tlbfunc.o details worth keeping:** the six 2.0 k-bodies are gone,
+absorbed into `tlbsrc`, an 816-byte kernel blob Copy()'d to
+0x80075000 (bytes transcribed from the reference, alarm.c srcfile
+policy); InitTLBFunctions installs kCopy/blob/_kExitTLBHandler at
+kernel entries 90/91/84, resolves 85..89 via GetEntryAddress, and
+publishes `_kExecArg = GetEntryAddress(3)` -- the hook exit.o's
+SetArg fills.  New public InitTLB dispatches GetMemorySize() ==
+0x2000000 to InitTLB32MB (full TLB reprogram from three transcribed
+entry tables + the public TLBInfo descriptor, Wired, zero-fill to 48
+entries, "# TLB over flow (n)" kprintf/Exit(1) guards), else the raw
+_InitTLB (130, now int end-to-end).  SetTLBEntry becomes a
+range-checked (13..47) wrapper over new static _SetTLBEntry.
+
+**diei.o** (42cd32b) is the one member landed non-exact: EIntr EXACT,
+DIntr structural 0.67 after the deepest source-shape hunt of the
+project (~25 spellings x 4 compiler binaries x flag sweeps; the two
+survivors -- the entry triple's register roles and the duplicated
+return's delay-slot arrangement -- are provably invariant under every
+axis tried and sit in the same accepted texture class as elsewhere).
+The hunt's byproducts (the goto-arm layout family, the padder
+discovery, the 3.0.3 pads fingerprint) paid for it several times over
+across the rest of the sitting.
+
+**eeloadfile.o improved 2 -> 9 EXACT** (991111 + _lf_bind's
+out-of-line wait/out blocks + _lf_version adopting filestub's proven
+r=0/&& shape); the remaining structurals are the
+_sceSifLoadModuleBuffer/sceSifStopModule twins (memcpy-expansion and
+block-layout texture) and their jal-shift echoes.
+
+**Where Milestone 2 stands now: MEMBER-COMPLETE.**  8 members fully
+byte-exact; klib at 123/126; the rest structural at their documented
+landing quality (sweep-confirmed, per member and per compiler:
+cache 2/6, intr 5/9 incl. all i-variants, tty 3/7, thread 2/5,
+iopreset 2/4, glue 13/16, sifcmd 7/16, sifrpc 3/22, kprintf 0/8
+(exact counts, the varargs texture class), iopheap 9/11, filestub
+4/40 + all sections EXACT).  The remaining residuals are texture
+classes this file already documents per-member; the new idioms above
+are the obvious tools for whoever wants to push any of them further.
 
 ## eestub.o reconstruction findings (recorded 2026-08-16)
 
