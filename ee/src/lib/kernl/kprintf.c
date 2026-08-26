@@ -178,11 +178,14 @@ static void printfloat(double x)
 			x = dpmul(x, 10.0);
 			scale--;
 		} while (dpcmp(x, 0.1) < 0);
-	} else {
-		while (dpcmp(x, 1.0) >= 0) {
+	} else if (dpcmp(x, 1.0) >= 0) {
+		/* guarded do-while, not a plain while: the reference has
+		 * FIVE dpcmp call sites (relocaudit) -- this guard's
+		 * compare against the inline-built 1.0 is the fifth */
+		do {
 			x = dpdiv(x, 10.0);
 			scale++;
-		}
+		} while (dpcmp(x, 1.0) >= 0);
 	}
 	x = dpmul(x, 1e6);
 	kprintf("0.%d", ftoi(__fixunsdfdi(x)));
@@ -356,10 +359,13 @@ int _printf(const char *fmt, uint64_t *args)
 						v = (uint64_t)-(int64_t)v;
 						(*_putchar)('-');
 					}
+					/* SIGNED division here -- the reference's
+					 * %d loop calls __moddi3/__divdi3 where
+					 * %u's calls the __u* pair (relocaudit) */
 					do {
 						t -= 1;
-						v0 = v % 10 + '0';
-						v = v / 10;
+						v0 = (int64_t)v % 10 + '0';
+						v = (int64_t)v / 10;
 						*t = v0;
 					} while (v != 0);
 				}
