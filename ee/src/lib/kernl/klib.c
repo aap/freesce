@@ -106,7 +106,7 @@
  * is already 2.5-vintage rather than a clean 2.4.0. Reproduced as
  * found in the reference either way, same policy as every other byte
  * in this file. */
-char __ps2_klibinfo__[16] = "PsIIlibkernl2540";
+char __ps2_klibinfo__[16] = "PsIIlibkernl2420";
 
 #ifdef FREESCE_SKY_STUBS
 

@@ -185,75 +185,8 @@ int sceSifLoadIopHeap(const u_char *path, void *dest)
 	return rdata[0];
 }
 
-/* New at 2.4, fnos 5/6/7: no-argument size queries against the IOP's
- * system memory allocator. Note the return-value asymmetry vs the
- * Alloc/Free family above, confirmed via the object: "not bound yet"
- * returns 0 same as everywhere else, but an RPC call failure (as
- * opposed to a successful call reporting an ordinary size) returns
- * 0xffffffff here, not 0 -- a real, deliberate distinction, not a
- * copy-paste of Alloc's shape. */
-u_int sceSifQueryMemSize(void)
-{
-	int r;
-
-	if (_bind < 0)
-		return 0;
-	r = sceSifCallRpc(&cd, 5, 0, 0, 0, rdata, 4, 0, 0);
-	if (r < 0)
-		return 0xffffffff;
-	return rdata[0];
-}
-
-u_int sceSifQueryMaxFreeMemSize(void)
-{
-	int r;
-
-	if (_bind < 0)
-		return 0;
-	r = sceSifCallRpc(&cd, 6, 0, 0, 0, rdata, 4, 0, 0);
-	if (r < 0)
-		return 0xffffffff;
-	return rdata[0];
-}
-
-u_int sceSifQueryTotalFreeMemSize(void)
-{
-	int r;
-
-	if (_bind < 0)
-		return 0;
-	r = sceSifCallRpc(&cd, 7, 0, 0, 0, rdata, 4, 0, 0);
-	if (r < 0)
-		return 0xffffffff;
-	return rdata[0];
-}
-
-/* New at 2.4, fnos 8/9: same shared `sdata` request buffer as
- * Alloc/FreeSysMemory (one word here), same 0xffffffff-on-RPC-failure
- * return convention as the three no-arg queries above. */
-void *
-sceSifQueryBlockTopAddress(void *ptr)
-{
-	int r;
-
-	if (_bind < 0)
-		return 0;
-	sdata[0] = (u_int)ptr;
-	r = sceSifCallRpc(&cd, 8, 0, sdata, 4, rdata, 4, 0, 0);
-	if (r < 0)
-		return (void *)0xffffffff;
-	return (void *)rdata[0];
-}
-
-u_int sceSifQueryBlockSize(void *ptr)
-{
-	int r;
-
-	if (_bind < 0)
-		return 0;
-	sdata[0] = (u_int)ptr;
-	r = sceSifCallRpc(&cd, 9, 0, sdata, 4, rdata, 4, 0, 0);
-	if (r < 0)
-		return 0xffffffff;
-	return rdata[0];
-}
+/* The five sceSifQuery* IOP-memory queries (fnos 5..9) are a 2.5-era
+ * addition: absent from the genuine 2.4.2 iopheap.o (DTL-S2324).  The
+ * 2.5.4-shape version of this file with all five is in git history
+ * and serves Milestone 3 (that object is byte-identical to
+ * 3.0.3's). */

@@ -358,7 +358,7 @@ KERNLFUNCS = InitMainThread InitHeap initsys EnableInt \
              deci2 tty padstub eeloadfile cache iopheap \
              filestub glue iopreset tlbfunc tlbtrap \
              klib sifcmd sifrpc kprintf \
-             alarm libosd exit
+             libosd exit
 
 # 48 of klib.o's 137 (2.0) names used to be separate per-function files
 # here.  29 were byte-identical 1.0 syscalls, absorbed into klib.c when

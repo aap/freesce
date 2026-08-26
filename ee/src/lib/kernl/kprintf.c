@@ -69,8 +69,6 @@
 #include <eetypes.h>
 #include <deci2.h>		/* kputs(), exported by deci2.o */
 
-extern int DIntr(void);
-extern int EIntr(void);
 
 static int kputchar(int c);		/* SIO byte out, returns c */
 static void serialPutchar(int c);	/* '\n' -> "\r\n" */
@@ -208,9 +206,7 @@ int _printf(const char *fmt, uint64_t *args)
 	const char *p = fmt;
 	uint64_t *ap = args;
 	char tbuf[32];
-	unsigned int flag;
 
-	flag = DIntr();
 	for (;;) {
 		char c;
 		char *pad;
@@ -456,8 +452,6 @@ int _printf(const char *fmt, uint64_t *args)
 			break;
 		}
 	}
-	if (flag)
-		EIntr();
 	return 0;
 }
 

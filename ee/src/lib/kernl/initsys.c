@@ -1,58 +1,53 @@
 /* initsys.o -- _InitSys: kernel environment initialisation.  NEW member
- * at 2.4, no 1.0/2.0 counterpart (the previous InitSys.c stub, a
- * freesce placeholder no-op, is retired by this file).
+ * at 2.4, no 1.0/2.0 counterpart, at its genuine 2.4.2 shape
+ * (DTL-S2324, "PsIIlibkernl2420"); the previous InitSys.c stub, a
+ * freesce placeholder no-op, was retired by this file.
  *
  * _InitSys is crt0's entry into the whole patch machinery: it creates
- * the two libc semaphores (__sce_sema_id/__sce_eh_sema_id), locates
- * the kernel's syscall table, and then runs the other members' Init
- * hooks (InitAlarm/InitThread/InitExecPS2/InitTLBFunctions).
+ * the two libc semaphores (__sce_sema_id/__sce_eh_sema_id), runs
+ * GetSystemCallTableEntry, and then the other members' Init hooks
+ * (InitAlarm -- inside intr.o at this vintage -- InitThread,
+ * InitExecPS2, and a tail call into InitTLBFunctions).
  *
- * The syscall-table discovery is the clever part.  setup (syscall 116,
- * SetSyscall -- same trampoline alarm.c/libosd.c use) installs this
- * object's own kCopy and kFindAddress as the handlers for syscalls 90
- * and 131.  FindAddress (syscall 131) is then kFindAddress running in
- * kernel mode: it scans kernel RAM [0x80000000,0x80080000) for a word
- * equal to a given value.  Scanning for the two just-installed handler
- * POINTERS finds the table slots holding them, and slot - 4*number
- * gives the table base -- computed independently from both slots and
- * cross-checked, advancing past false positives until both
- * derivations agree.  The result lands in _SyscallEntry, which
- * GetSystemCallEntry then reads via Copy (syscall 90 = kCopy in
- * kernel mode, i.e. a kernel-memory memcpy).
+ * The syscall-table discovery is still embryonic at 2.4.2:
+ * GetSystemCallTableEntry installs this object's own kFindAddress as
+ * the handler for kernel syscall 131 via setup (116), then calls it
+ * through FindAddress (syscall 131 -- i.e. kFindAddress running in
+ * kernel mode) to scan kernel RAM from 0x80000000 for the installed
+ * handler pointer itself; slot - 4*131 is the syscall table base.
+ * Faithfully reproduced quirks of this vintage: the scan has NO upper
+ * bound and NO false-positive cross-check (2.5's rebuild adds both,
+ * plus a second probe via an installed kernel-memcpy -- that version
+ * of this file is in git history, b2fa246, and its
+ * GetSystemCallEntry/Copy/kCopy machinery), the computed table base
+ * is RETURNED but never stored -- nothing in this object ever writes
+ * _SyscallEntry -- and the exported _setup(num, handler), which
+ * installs a handler and returns &table[num] on top of _SyscallEntry,
+ * is therefore only usable if something else filled that variable in.
  *
- * Reversed from SDK 2.4's libkernl.a(initsys.o); parity compiler
- * 2.9-ee-991111 (the SDK's own shipped tool_chain, and freesce's
- * installed toolchain -- so the shipped build of this member is
- * byte-exact too): 9/9 functions EXACT, .data EXACT.  Two vintage
- * notes from the landing: _InitSys's final InitTLBFunctions call is a
- * frame-ful sibling call which 991111 DOES emit here -- refining the
- * older toolchain note that 991111's calls.c gate refuses them (that
- * held for 1.0's serialPutchar probe, it is not unconditional); and
- * kCopy's loop-closing bnez keeps its delay slot as a nop under
- * 991111 where 990721 hoists the pointer increment into it -- a
- * clean 990721-vs-991111 reorg delta worth knowing for the rest of
- * Milestone 2 (990721 gets 5/9 of this member at best).
+ * Reversed from SDK 2.4.2's libkernl.a(initsys.o); parity compiler
+ * 2.9-ee-991111 (make kernl-check).
  */
 #include "libkernl.h"
 #include "eekernel.h"
 
-static int kCopy(uint32_t *dst, const uint32_t *src, uint32_t len);
-static uint32_t *kFindAddress(uint32_t *start, uint32_t *end, uint32_t code);
+static u_int *kFindAddress(u_int code);
+static void setup(int num, void *handler);
 
+/* Three words at this vintage: {syscall number, handler, spare}. */
 struct sysent {
 	int   val;
 	void *addr;
+	int   spare;
 };
 
-static int _SyscallEntry = 0;
-
-static struct sysent SysEntry[2] = {
-	{ 0x83, kFindAddress },
-	{ 0x5a, kCopy },
+static struct sysent SysEntry[1] = {
+	{ 0x83, kFindAddress, 0 },
 };
 
 int __sce_sema_id = 0;
 int __sce_eh_sema_id = 0;
+int _SyscallEntry = 0;
 
 #ifdef FREESCE_SKY_STUBS
 
@@ -61,16 +56,33 @@ int __sce_eh_sema_id = 0;
  * flavours -- keep the SKY side that way (the two semaphore ids stay
  * 0; nothing on the SKY side waits on them). */
 
-int
-GetSystemCallEntry(int no)
+int *
+_setup(int num, void *handler)
 {
-	(void)no;
+	(void)num; (void)handler;
 	return 0;
+}
+
+/* referenced by SysEntry's initializer; never called on SKY */
+static u_int *
+kFindAddress(u_int code)
+{
+	(void)code;
+	return 0;
+}
+
+static void
+setup(int num, void *handler)
+{
+	(void)num; (void)handler;
 }
 
 void
 _InitSys(void)
 {
+	/* keep the SKY-side statics referenced so the shared SysEntry
+	 * table can point at them without warnings */
+	setup(SysEntry[0].val, SysEntry[0].addr);
 }
 
 #else
@@ -88,94 +100,55 @@ supplement_crt0(void)
 	__sce_eh_sema_id = CreateSema(&eh_sema);
 }
 
-static int
-Copy(void *dst, const void *src, int len)
+/* Installed INTO the kernel as the handler for syscall 131: scans
+ * kernel RAM for a word equal to `code', unbounded (see the file
+ * header). */
+static u_int *
+kFindAddress(u_int code)
 {
-	return _fs_sc3(90, (int)dst, (int)src, len);
+	u_int *p = (u_int *)0x80000000;
+
+	while (*p != code)
+		p++;
+	return p;
 }
 
-/* kCopy/kFindAddress are installed INTO the kernel as syscall handlers
- * (see the header): they run in kernel mode where dst/the scanned
- * range are writable/readable, which is the whole point. */
-static int
-kCopy(uint32_t *dst, const uint32_t *src, uint32_t len)
+static u_int
+FindAddress(u_int code)
 {
-	uint32_t i, n = len >> 2;
-
-	i = 0;
-	if (n) {
-		do {
-			*dst++ = *src++;
-			i++;
-		} while (i < n);
-	}
-	return 0;
+	return _fs_sc1(131, (int)code);
 }
 
-static uint32_t *
-kFindAddress(uint32_t *start, uint32_t *end, uint32_t code)
+static u_int
+GetSystemCallTableEntry(void)
 {
-	while (*start != code && start < end)
-		start++;
-	if (start >= end)
-		start = 0;
-	return start;
+	struct sysent *sp = SysEntry;
+
+	setup(SysEntry[0].val, sp->addr);
+	return FindAddress((u_int)kFindAddress) - 0x83 * 4;
 }
-
-static uint32_t
-FindAddress(uint32_t start, uint32_t end, void *code)
-{
-	return _fs_sc3(131, (int)start, (int)end, (int)code);
-}
-
-int
-GetSystemCallEntry(int no)
-{
-	int ent;
-
-	Copy(&ent, (int *)_SyscallEntry + no, 4);
-	return ent;
-}
-
-static int setup(int a0, void *a1);
 
 static void
-InitSystemCallTableAddress(void)
+setup(int num, void *handler)
 {
-	uint32_t fa, fc;	/* found slot addresses for 0x83/0x5a */
-	uint32_t ta, tc;	/* table base derived from each */
-
-	setup(SysEntry[0].val, SysEntry[0].addr);
-	setup(SysEntry[1].val, SysEntry[1].addr);
-	fa = FindAddress(0x80000000, 0x80080000, kFindAddress);
-	fc = FindAddress(0x80000000, 0x80080000, kCopy);
-	ta = fa - 0x83 * 4;
-	tc = fc - 0x5a * 4;
-	if (ta != tc) {
-		do {
-			if (ta < tc) {
-				fa = FindAddress(fa + 4, 0x80080000, kFindAddress);
-				ta = fa - 0x83 * 4;
-			} else {
-				fc = FindAddress(fc + 4, 0x80080000, kCopy);
-				tc = fc - 0x5a * 4;
-			}
-		} while (ta != tc);
-	}
-	_SyscallEntry = ta;
+	_fs_sc2(116, num, (int)handler);
 }
 
-static int
-setup(int a0, void *a1)
+/* Exported: install `handler' at kernel syscall vector `num' and
+ * return that vector's table slot (relies on _SyscallEntry -- see the
+ * file header). */
+int *
+_setup(int num, void *handler)
 {
-	return _fs_sc2(116, a0, (int)a1);
+	_fs_sc2(116, num, (int)handler);
+	return (int *)(_SyscallEntry + (num << 2));
 }
 
 void
 _InitSys(void)
 {
 	supplement_crt0();
-	InitSystemCallTableAddress();
+	GetSystemCallTableEntry();
 	InitAlarm();
 	InitThread();
 	InitExecPS2();
