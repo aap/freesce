@@ -354,7 +354,7 @@ KERNLFUNCS = InitMainThread InitHeap initsys EnableInt \
              _iEnableIntc _iDisableIntc _iEnableDmac _iDisableDmac \
              _iRotateThreadReadyQueue \
              _iWakeupThread _iSuspendThread \
-             intr thread sceSifStopDma \
+             intr thread sceSifStopDma QueryIntrContext \
              deci2 tty padstub eeloadfile cache iopheap \
              filestub glue iopreset tlbfunc tlbtrap \
              klib sifcmd sifrpc kprintf \
