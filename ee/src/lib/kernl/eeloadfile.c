@@ -96,27 +96,29 @@ static const char *_lf_wild = "....";
 static int _lf_bind(void)
 {
 	int r;
+	int j;
 
-	if (_bind_check < 0) {
-	l_bind:
-		r = sceSifBindRpc(&cd, 0x80000006, 0);
-		if (r < 0)
-			return -1;
-		if (cd.server == 0) {
-			int j;
-
-			j = 0x100000;
-			do {
-				j--;
-			} while (j != -1);
-			goto l_bind;
-		}
-		_bind_check = 0;
-		r = sceSifCallRpc(&cd, 0xff, 0, 0, 0, _senddata, 4, 0, 0);
-		if (r < 0)
-			return -SCE_ECALLMISS;
-		memcpy(_lfversion, _senddata, 4);
-	}
+	if (_bind_check >= 0)
+		goto out;
+l_bind:
+	r = sceSifBindRpc(&cd, 0x80000006, 0);
+	if (r < 0)
+		return -1;
+	if (cd.server == 0)
+		goto l_wait;
+	_bind_check = 0;
+	r = sceSifCallRpc(&cd, 0xff, 0, 0, 0, _senddata, 4, 0, 0);
+	if (r < 0)
+		return -SCE_ECALLMISS;
+	memcpy(_lfversion, _senddata, 4);
+	return 0;
+l_wait:
+	j = 0x100000;
+	do {
+		j--;
+	} while (j != -1);
+	goto l_bind;
+out:
 	return 0;
 }
 
@@ -129,11 +131,12 @@ static int _lf_bind(void)
  * check, not a register-allocation residual. */
 static int _lf_version(void)
 {
-	if (memcmp(_lfversion, __ps2_klibinfo__ + 12, 4) == 0)
-		return 0;
-	if (memcmp(_lfversion, _lf_wild, 4) == 0)
-		return 0;
-	return memcmp(__ps2_klibinfo__ + 12, _lf_wild, 4) != 0;
+	int r = 0;
+
+	if (memcmp(_lfversion, __ps2_klibinfo__ + 12, 4) != 0 &&
+	    memcmp(_lfversion, _lf_wild, 4) != 0)
+		r = memcmp(__ps2_klibinfo__ + 12, _lf_wild, 4) != 0;
+	return r;
 }
 
 int sceSifLoadFileReset(void)
@@ -158,20 +161,24 @@ _sceSifLoadModuleBuffer(const void *addr, int args, const char *argp,
 	if (_lf_version() != 0)
 		return -SCE_EVERSIONMISS;
 	*(u_int *)_senddata = (u_int)addr;
-	if (argp == 0) {
-		*(u_int *)(_senddata + 4) = 0;
-	} else if (args >= 253) {
+	if (argp == 0)
+		goto noargs;
+	if (args >= 253) {
 		memcpy(_senddata + 260, argp, 252);
 		*(u_int *)(_senddata + 4) = 252;
 	} else {
 		memcpy(_senddata + 260, argp, args);
 		*(u_int *)(_senddata + 4) = args;
 	}
+docall:
 	r = sceSifCallRpc(&cd, 6, 0, _senddata, 512, _senddata, 4, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
 	*result = *(u_int *)(_senddata + 4);
 	return *(u_int *)_senddata;
+noargs:
+	*(u_int *)(_senddata + 4) = 0;
+	goto docall;
 }
 
 /* New at 2.4, fno 7: same request shape as _sceSifLoadModuleBuffer
@@ -189,20 +196,24 @@ sceSifStopModule(int modid, int args, const char *argp, int *result)
 	if (_lf_version() != 0)
 		return -SCE_EVERSIONMISS;
 	*(u_int *)_senddata = (u_int)modid;
-	if (argp == 0) {
-		*(u_int *)(_senddata + 4) = 0;
-	} else if (args >= 253) {
+	if (argp == 0)
+		goto noargs;
+	if (args >= 253) {
 		memcpy(_senddata + 260, argp, 252);
 		*(u_int *)(_senddata + 4) = 252;
 	} else {
 		memcpy(_senddata + 260, argp, args);
 		*(u_int *)(_senddata + 4) = args;
 	}
+docall:
 	r = sceSifCallRpc(&cd, 7, 0, _senddata, 512, _senddata, 4, 0, 0);
 	if (r < 0)
 		return -SCE_ECALLMISS;
 	*result = *(u_int *)(_senddata + 4);
 	return *(u_int *)_senddata;
+noargs:
+	*(u_int *)(_senddata + 4) = 0;
+	goto docall;
 }
 
 /* New at 2.4, fno 8: a single-word request, same bind/version guard. */

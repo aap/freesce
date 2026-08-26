@@ -60,11 +60,11 @@
  * Exit/LoadExecPS2/ExecPS2/ExecOSD renamed to _Exit/_LoadExecPS2/
  * _ExecPS2/_ExecOSD (same slots) when exit.o's real SetArg/
  * TerminateLibrary logic landed and took over the public names -- see
- * exit.c.  Still open: print also renames to _print in the real
- * object; its sole current caller (glue.c's print(buf)) has no
- * relocation at all in the real 2.4 glue.o, meaning glue.o's own
- * diff-forward pass changes that call site's shape, not just its
- * callee's name -- not chased yet.
+ * exit.c.  print renamed to _print (slot 117 unchanged) once glue.o's
+ * own 2.4 pass had already dropped the last caller of the public name
+ * (the real 2.4 glue.o has no print relocation, and no member exports
+ * a public print wrapper) -- that completes every klib.o name change
+ * the 2.4 reference calls for.
  *
  * Renamed at 2.0, same slot: Load->LoadExecPS2 (6), Exec->ExecPS2 (7),
  * ForceRead->SetOsdConfigParam2 (110), ForceWrite->GetOsdConfigParam2
@@ -880,7 +880,7 @@ RFU116(int a0, int a1, int a2, int a3)
 }
 
 void
-print(const char *s)
+_print(const char *s)
 {
 	(void)s;
 }
@@ -1674,7 +1674,7 @@ RFU116(int a0, int a1, int a2, int a3)
 }
 
 void
-print(const char *s)
+_print(const char *s)
 {
 	_fs_sc1(117, (int)s);
 }
