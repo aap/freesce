@@ -25,10 +25,10 @@
 
 #include "libkernl.h"
 
-static int
+static void
 setup(int a0, void *a1)
 {
-	return _fs_sc2(116, a0, (int)a1);
+	_fs_sc2(116, a0, (int)a1);
 }
 
 static int
@@ -247,7 +247,7 @@ struct sysent SysExecPS2Entry[3] = {
 void
 InitExecPS2(void)
 {
-	int i;
+	unsigned int i;
 
 	if (PatchIsNeeded()) {
 		setup(SysExecPS2Entry[0].val, SysExecPS2Entry[0].addr);
@@ -255,9 +255,8 @@ InitExecPS2(void)
 		FlushCache(0);
 		FlushCache(2);
 		setup(SysExecPS2Entry[1].val, SysExecPS2Entry[1].addr);
-		/* Accepted residual, same as alarm.c's InitAlarm: reference
-		 * counts this loop up, both available compilers reverse it
-		 * to a down-count regardless of loop spelling. */
+		/* unsigned i keeps the loop counting up -- see alarm.c's
+		 * InitAlarm (same fix, found via tlbfunc.o's 2.4 pass). */
 		for (i = 2; i < 3; i++)
 			setup(SysExecPS2Entry[i].val,
 			      GetEntryAddress(SysExecPS2Entry[i].val));

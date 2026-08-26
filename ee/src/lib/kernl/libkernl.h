@@ -184,8 +184,9 @@ int _iRotateThreadReadyQueue(int prio);
 int _iSuspendThread(int tid);
 
 /* new at 2.4, no 1.0/2.0 counterpart -- see klib.c's header comment.
- * Not yet called from anywhere in this tree (exit.o will need it). */
-void _InitTLB(void);
+ * Returns int like every raw slot: InitTLB (tlbfunc.c) passes its
+ * result through, which is also what keeps that call a plain jal. */
+int _InitTLB(void);
 
 /* Top of the heap the kernel gave us; sbrk() may not pass it. */
 void *EndOfHeap(void);

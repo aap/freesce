@@ -978,9 +978,10 @@ GetMemorySize(void)
  * tail-calls it alongside _Exit/_LoadExecPS2/_ExecPS2/_ExecOSD
  * (confirmed via `ar p libkernl.a klib.o | objdump -t` against all
  * five), but exit.o itself hasn't landed yet -- see LIBKERNL-PLAN.md. */
-void
+int
 _InitTLB(void)
 {
+	return 0;
 }
 
 #else
@@ -1758,10 +1759,10 @@ GetMemorySize(void)
 	return _fs_sc0(127);
 }
 
-void
+int
 _InitTLB(void)
 {
-	_fs_sc0(130);
+	return _fs_sc0(130);
 }
 
 #endif

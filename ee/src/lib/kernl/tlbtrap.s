@@ -1,5 +1,11 @@
-/* tlbtrap.s -- 2.0 libkernl member tlbtrap.o.  Brand new at 2.0, and
- * unlike every other 2.0 member landed so far, genuinely hand-written
+/* tlbtrap.s -- libkernl member tlbtrap.o, at its 2.4 shape.  Brand new
+ * at 2.0; the 2.4 object's .text is byte-identical to 2.0's, but every
+ * symbol gained an underscore prefix (_kTLBException/_xlaunch/
+ * _kExitTLBHandler/_kDebugException, referencing tlbfunc.o's likewise-
+ * renamed _kTLBRefillHandler/_kDebugHandler) -- confirmed from both
+ * reference objects' symbol tables; the earlier "fully identical, zero
+ * work" scoping note compared section sizes only and missed this.
+ * Unlike every other member landed so far, genuinely hand-written
  * assembly, not C: SCE's own object retains its compilation-unit name
  * as "tlbtrap.s" (the FILE symbol, confirmed from the object -- every
  * other member's FILE symbol reads "*.c").  These are the TLB-refill
@@ -12,31 +18,31 @@
  *
  * Two designs, same register-save shape:
  *
- *  - kTLBException (the TLB-refill vector body, installed via
- *    SetTLBHandler's three SetVTLBRefillHandler(1/2/3, kTLBException)
+ *  - _kTLBException (the TLB-refill vector body, installed via
+ *    SetTLBHandler's three SetVTLBRefillHandler(1/2/3, _kTLBException)
  *    calls) saves all 29 general registers to a scratch area
  *    (`hstack`/EEREG below) plus HI/LO/HI1/LO1/SA and the interrupted
- *    EPC, then rewrites its OWN saved EPC to point at `xlaunch` and
+ *    EPC, then rewrites its OWN saved EPC to point at `_xlaunch` and
  *    `eret`s to it.  Because `eret` clears Status.EXL, execution
- *    resumes at `xlaunch` in *ordinary* mode: a real stack (built
- *    from the tail of the same scratch area) is live, so `xlaunch`
- *    can `jal` the user's `kTLBRefillHandler` as a plain C call.
- *    When that call returns, `xlaunch` issues `syscall -84`: syscall
+ *    resumes at `_xlaunch` in *ordinary* mode: a real stack (built
+ *    from the tail of the same scratch area) is live, so `_xlaunch`
+ *    can `jal` the user's `_kTLBRefillHandler` as a plain C call.
+ *    When that call returns, `_xlaunch` issues `syscall -84`: syscall
  *    84 is installed (see tlbfunc.c's InitTLBFunctions) as
- *    `kExitTLBHandler`, which restores everything saved above and
+ *    `_kExitTLBHandler`, which restores everything saved above and
  *    does the real `eret` back to the original interrupted PC.
  *
- *  - kDebugException is the same prologue (save everything, same
+ *  - _kDebugException is the same prologue (save everything, same
  *    scratch area) but does its own EPC self-redirect inline (to a
  *    local label a few instructions further down, not a separate
- *    `xlaunch`-style stub) and dispatches through a 16-entry handler
- *    table, `kDebugHandler[]` (tlbfunc.o's data, indexed by
+ *    `_xlaunch`-style stub) and dispatches through a 16-entry handler
+ *    table, `_kDebugHandler[]` (tlbfunc.o's data, indexed by
  *    `(Cause >> 2) & 0x1f`), rather than a single fixed handler.  A
  *    real debug/breakpoint handler is not expected to return; a
  *    `break 0xfffff` right after the dispatch call is the safety net
  *    if one does (see tlbfunc.c's SetDebugHandler for how entries 1-3
  *    of that table double as the same three TLB-refill vector slots
- *    kTLBException itself installs -- whichever of SetTLBHandler/
+ *    _kTLBException itself installs -- whichever of SetTLBHandler/
  *    SetDebugHandler runs last wins those three slots).
  *
  * `hstack`/`EEREG`/`EER00` name the SAME address (0x1000 into this
@@ -109,13 +115,13 @@ EERSA:	.space	8		/* SA */
 EEEPC:	.space	4		/* the interrupted EPC */
 
 /* ------------------------------------------------------------------ *
- *  kTLBException -- TLB-refill exception vector body			*
+ *  _kTLBException -- TLB-refill exception vector body			*
  * ------------------------------------------------------------------ */
 	.text
 	.align	6
-	.globl	kTLBException
-	.ent	kTLBException
-kTLBException:
+	.globl	_kTLBException
+	.ent	_kTLBException
+_kTLBException:
 	lui	$26, %hi(hstack)
 	addiu	$26, $26, %lo(hstack)
 	sq	$1,  16($26)
@@ -170,9 +176,9 @@ kTLBException:
 	addiu	$8, $8, %lo(hstack)
 	lui	$1, %hi(EEEPC)
 	sw	$6, %lo(EEEPC)($1)
-	lui	$1, %hi(xlaunch)
-	addiu	$1, $1, %lo(xlaunch)
-	mtc0	$1, $14			/* EPC = xlaunch */
+	lui	$1, %hi(_xlaunch)
+	addiu	$1, $1, %lo(_xlaunch)
+	mtc0	$1, $14			/* EPC = _xlaunch */
 	sync.p
 	mfc0	$1, $12			/* Status */
 	li	$2, -2
@@ -180,34 +186,34 @@ kTLBException:
 	mtc0	$1, $12
 	sync.p
 	eret
-	.end	kTLBException
+	.end	_kTLBException
 
 /* Relocatable launch stub: not `.ent`-wrapped like the real functions
  * around it (SCE's own object types it OBJECT, not FUNC -- confirmed
  * from the reference's symbol table), because its whole point is to
  * be a small fixed byte template, not a normal callable routine. */
 	.align	6
-	.globl	xlaunch
-	.type	xlaunch, @object
-xlaunch:
-	lui	$1, %hi(kTLBRefillHandler)
-	lw	$1, %lo(kTLBRefillHandler)($1)
+	.globl	_xlaunch
+	.type	_xlaunch, @object
+_xlaunch:
+	lui	$1, %hi(_kTLBRefillHandler)
+	lw	$1, %lo(_kTLBRefillHandler)($1)
 	lui	$29, %hi(hstack)
 	jalr	$1
 	addiu	$29, $29, %lo(hstack)
-	li	$3, -84			/* kExitTLBHandler */
+	li	$3, -84			/* _kExitTLBHandler */
 	syscall
 	nop
 
 /* ------------------------------------------------------------------ *
- *  kExitTLBHandler -- the real "return from TLB exception" body,	*
- *  reached only via syscall -84 (see xlaunch above); reverses	*
- *  kTLBException's save.						*
+ *  _kExitTLBHandler -- the real "return from TLB exception" body,	*
+ *  reached only via syscall -84 (see _xlaunch above); reverses	*
+ *  _kTLBException's save.						*
  * ------------------------------------------------------------------ */
 	.align	6
-	.globl	kExitTLBHandler
-	.ent	kExitTLBHandler
-kExitTLBHandler:
+	.globl	_kExitTLBHandler
+	.ent	_kExitTLBHandler
+_kExitTLBHandler:
 	mfc0	$1, $12
 	li	$26, -28
 	and	$1, $1, $26
@@ -269,15 +275,15 @@ kExitTLBHandler:
 	mtc0	$26, $12
 	sync.p
 	eret
-	.end	kExitTLBHandler
+	.end	_kExitTLBHandler
 
 /* ------------------------------------------------------------------ *
- *  kDebugException -- debug exception vector body			*
+ *  _kDebugException -- debug exception vector body			*
  * ------------------------------------------------------------------ */
 	.align	6
-	.globl	kDebugException
-	.ent	kDebugException
-kDebugException:
+	.globl	_kDebugException
+	.ent	_kDebugException
+_kDebugException:
 	lui	$26, %hi(hstack)
 	addiu	$26, $26, %lo(hstack)
 	sq	$1,  16($26)
@@ -333,10 +339,10 @@ kDebugException:
 	addiu	$9, $9, %lo(hstack)
 	lui	$1, %hi(1f)
 	addiu	$1, $1, %lo(1f)
-	mtc0	$1, $14			/* EPC = 1f, below; unlike kTLBException,
+	mtc0	$1, $14			/* EPC = 1f, below; unlike _kTLBException,
 					 * this handler is not expected to
 					 * resume the interrupted code, so
-					 * (unlike kTLBException) EPC is never
+					 * (unlike _kTLBException) EPC is never
 					 * saved to EEEPC here -- confirmed:
 					 * the reference never stores it. */
 	sync.p
@@ -348,11 +354,11 @@ kDebugException:
 	eret
 1:
 	andi	$2, $5, 0x7c		/* (Cause & 0x7c) -- 5-bit cause*4 index */
-	lui	$1, %hi(kDebugHandler)
+	lui	$1, %hi(_kDebugHandler)
 	addu	$1, $1, $2
-	lw	$1, %lo(kDebugHandler)($1)
+	lw	$1, %lo(_kDebugHandler)($1)
 	lui	$29, %hi(hstack)
 	jalr	$1
 	addiu	$29, $29, %lo(hstack)
 	break	0xfffff			/* the handler should never return */
-	.end	kDebugException
+	.end	_kDebugException

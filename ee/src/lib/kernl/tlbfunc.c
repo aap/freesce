@@ -1,40 +1,48 @@
-/* tlbfunc.c -- 2.0 libkernl member tlbfunc.o.  Brand new at 2.0: none
- * of its names exist in 1.0's klib.o at all.
+/* tlbfunc.c -- libkernl member tlbfunc.o, at its 2.4 shape.
  *
- * Two tiers, exactly SCE's shape:
+ * 2.4 is a real restructure of the 2.0 member, not a touch-up:
  *
- *  - the public entry points (PutTLBEntry, SetTLBEntry, GetTLBEntry,
- *    ProbeTLBEntry, ExpandScratchPad, and their i-variants where they
- *    have one) are plain raw syscalls (85..89, negated for the
- *    interrupt-context flavour) -- the same "li $v1,N; syscall" shape
- *    klib.o's own table already uses elsewhere in this tree.
- *  - the k-prefixed static bodies (kPutTLBEntry etc.) are what those
- *    syscalls actually dispatch to: real privileged COP0 TLB read/
- *    write code.  Confirmed only reachable via the syscall-vector
- *    install table InitTLBFunctions builds -- a {number, handler}
- *    pair for slots 84..89 (84 = tlbtrap.o's kExitTLBHandler),
- *    installed one at a time through the raw "SetSyscall" syscall,
- *    116 -- never called directly.  InitTLBFunctions itself is not
- *    part of freesce's own crt0 boot sequence (nothing in this tree
- *    calls it); it is reconstructed here because DTL-S12010's real
- *    tlbfunc.o has it, matching this tree's "exactly SCE's layout"
- *    policy, on the same footing as the exception vectors in
- *    tlbtrap.o that only a real kernel/BIOS boot would ever install.
+ *  - The six k-prefixed kernel-mode bodies (kPutTLBEntry etc., real
+ *    privileged COP0 TLB code at 2.0) are GONE from this object.
+ *    Their role moves into `tlbsrc', an 816-byte pre-assembled kernel
+ *    blob Copy()'d to 0x80075000 -- the same fixed-address-blob
+ *    pattern alarm.c/libosd.c use for their kernel halves.  The blob
+ *    is machine code installed verbatim; its bytes are copied from
+ *    the reference object, not reconstructed (same policy as
+ *    alarm.c's srcfile).  DumpTLB is gone entirely at 2.4.
+ *  - InitTLBFunctions now installs from an 8-entry SysEntry table:
+ *    slot 90 (kCopy, this object's own -- the kernel-memcpy
+ *    bootstrap), 91 pointed at the blob (GetEntryAddress), 84
+ *    (_kExitTLBHandler), then resolves slots 85..89 through
+ *    GetEntryAddress the way alarm.c's InitAlarm does, and finally
+ *    publishes _kExecArg = GetEntryAddress(3) -- the kernel-side
+ *    argument area exit.o's SetArg fills before _LoadExecPS2/etc.
+ *  - kTLBRefillHandler/kDebugHandler rename to _kTLBRefillHandler/
+ *    _kDebugHandler (tlbtrap.s's references renamed to match --
+ *    tlbtrap.o's 2.4 .text is byte-identical to 2.0's, only its
+ *    symbol names changed: _kTLBException/_kExitTLBHandler/
+ *    _kDebugException/_xlaunch).
+ *  - SetTLBEntry becomes a range-checked wrapper (index 13..47 only)
+ *    over a new static raw slot _SetTLBEntry (86); SetDebugHandler
+ *    now stores the new handler unconditionally before picking the
+ *    SetVTLBRefillHandler/SetVCommonHandler arm (2.0 stored it only
+ *    in the first arm -- which is also why 2.0's source needed a
+ *    barrier against a 990721 load-sinking miscompile here; the 2.4
+ *    shape does not).
+ *  - Brand new public InitTLB: on a 32MB machine (GetMemorySize() ==
+ *    0x2000000) it runs InitTLB32MB, which programs the whole TLB
+ *    from three entry tables (kernelTLB 13, defaultTLB 18, extendTLB
+ *    8 -- {pagemask, entryhi, entrylo0, entrylo1} quads, transcribed
+ *    from the reference's .data), sets Wired, zero-fills the
+ *    remaining entries up to 48 with 0xe0000000-based vaddrs, and
+ *    reports via kprintf/Exit(1) on table overflow; otherwise it
+ *    falls back to the raw _InitTLB syscall (130, klib.c).  TLBInfo
+ *    is the public descriptor gluing the counts/pointers together.
  *
- * PutTLBEntry's kernel-mode body, kPutTLBEntry, rejects a specific
- * set of EntryHi top-byte "region" values (0x00/0x10/0x20/0x30/0x50/
- * 0x60/0x70 -- i.e. every fixed 16MB-aligned hardware/kernel window
- * SCE reserves) before allowing the write; 0x40 and every non-round
- * top byte are accepted.  0x70 not coincidentally matches
- * kExpandScratchPad's own fixed EntryHi (0x70004000) -- PutTLBEntry
- * is the general "map some memory somewhere" entry, and it may not
- * be used to shadow scratchpad's (or the other six) reserved windows.
- * Confirmed directly from the object's branch table, not guessed.
- *
- * Reversed from DTL-S12010 libkernl.a(tlbfunc.o); built with
- * 2.9-ee-990721 (make kernl-check).
+ * Reversed from SDK 2.4's libkernl.a(tlbfunc.o).
  */
 #include "libkernl.h"
+#include "eekernel.h"
 
 typedef void (*_fs_tlbrefill_t)(void);
 typedef void (*_fs_debughandler_t)(uint32_t, uint32_t, uint32_t, uint32_t,
@@ -43,34 +51,71 @@ typedef void (*_fs_debughandler_t)(uint32_t, uint32_t, uint32_t, uint32_t,
 /* tlbtrap.o's exception vector bodies -- no header of their own (not
  * public SDK entry points), declared locally the same way kprintf.c/
  * thread.c declare their own not-shared-anywhere-else prototypes. */
-extern void kTLBException(void);
-extern void kDebugException(void);
-extern void kExitTLBHandler(void);
+extern void _kTLBException(void);
+extern void _kDebugException(void);
+extern void _kExitTLBHandler(void);
 
-/* Defined here, read by tlbtrap.o's kTLBException/kDebugException
- * (both UND references to these two names, confirmed from that
- * member's own relocations). */
-/* Explicitly zero-initialized (not tentative definitions) so they
- * land in .data, matching the reference -- confirmed 'D', not 'B',
- * in its own symbol table. */
-_fs_tlbrefill_t    kTLBRefillHandler = 0;
-_fs_debughandler_t kDebugHandler[16] = { 0 };
+/* klib.c raw slots this member drives; not in eekernel.h. */
+extern int GetMemorySize(void);
+extern void kprintf(const char *fmt, ...);
+
+static int kCopy(uint32_t *dst, const uint32_t *src, uint32_t len);
+
+struct sysent {
+	int   val;
+	void *addr;
+};
+
+struct _fs_tlbent {
+	uint32_t pagemask;
+	uint32_t entryhi;
+	uint32_t entrylo0;
+	uint32_t entrylo1;
+};
+
+struct TLBInfo {
+	int kernelEntries;
+	int defaultEntries;
+	int extendEntries;
+	int wired;
+	struct _fs_tlbent *kernelTLB;
+	struct _fs_tlbent *defaultTLB;
+	struct _fs_tlbent *extendTLB;
+};
+
+/* Read by tlbtrap.o's _kTLBException/_kDebugException (both UND
+ * references there, confirmed from that member's relocations); shared
+ * with the SKY flavour because tlbtrap.o is built identically for
+ * both archives.  Explicitly zero-initialized (not tentative) so they
+ * land in .data, matching the reference. */
 
 #ifdef FREESCE_SKY_STUBS
 
-/* No kernel on the simulator: no privileged TLB/COP0 access, and
- * nothing ever installs these exception vectors on SKY in the first
- * place (see the file header) -- plain stubs, same reasoning as
- * cache.c/intr.c's SKY branches. */
+_fs_tlbrefill_t    _kTLBRefillHandler = 0;
+_fs_debughandler_t _kDebugHandler[16] = { 0 };
+void              *_kExecArg = 0;
 
-void DumpTLB(void) { }
+/* No kernel on the simulator: no privileged TLB/COP0 access, and
+ * nothing ever installs the exception vectors on SKY in the first
+ * place -- plain stubs, same reasoning as cache.c/intr.c's SKY
+ * branches.  (DumpTLB is gone at 2.4 on the real side too.) */
 
 void (*SetTLBHandler(void (*handler)(void)))(void)
 {
 	return handler;
 }
 
+void *
+SetDebugHandler(int cause,
+	       void (*h)(uint32_t, uint32_t, uint32_t, uint32_t,
+			uint32_t, uint128_t *))
+{
+	(void)cause; (void)h;
+	return (void *)-1;
+}
+
 void InitTLBFunctions(void) { }
+int InitTLB(void) { return 0; }
 
 int PutTLBEntry(uint32_t pm, uint32_t hi, uint32_t lo0, uint32_t lo1)
 {
@@ -130,217 +175,154 @@ int ExpandScratchPad(uint32_t size) { (void)size; return 0; }
 
 #else
 
-void
-DumpTLB(void)
-{
-	int wired, i;
+/* The kernel-side TLB/syscall code, installed verbatim at 0x80075000
+ * by InitTLBFunctions.  Pre-assembled machine code in the reference's
+ * .data, copied byte-for-byte (see the file header). */
+static unsigned char tlbsrc[816] = {
+    0x07, 0x80, 0x02, 0x3c, 0x2d, 0x28, 0x00, 0x00, 0x00, 0x53, 0x43, 0x24,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x62, 0x8c, 0x03, 0x00, 0x82, 0x14,
+    0x01, 0x00, 0xa5, 0x24, 0x08, 0x00, 0xe0, 0x03, 0x04, 0x00, 0x62, 0x8c,
+    0x06, 0x00, 0xa2, 0x2c, 0xf9, 0xff, 0x40, 0x14, 0x08, 0x00, 0x63, 0x24,
+    0x08, 0x00, 0xe0, 0x03, 0x2d, 0x10, 0x00, 0x00, 0x02, 0x16, 0x05, 0x00,
+    0xf0, 0x00, 0x43, 0x30, 0x30, 0x00, 0x02, 0x24, 0x14, 0x00, 0x62, 0x10,
+    0x31, 0x00, 0x62, 0x2c, 0x09, 0x00, 0x40, 0x10, 0x10, 0x00, 0x02, 0x24,
+    0x0e, 0x00, 0x62, 0x10, 0x11, 0x00, 0x62, 0x2c, 0x0a, 0x00, 0x40, 0x10,
+    0x20, 0x00, 0x02, 0x24, 0x0c, 0x00, 0x60, 0x10, 0xff, 0xff, 0x02, 0x24,
+    0x14, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x50, 0x00, 0x02, 0x24,
+    0x05, 0x00, 0x62, 0x10, 0x51, 0x00, 0x62, 0x2c, 0x03, 0x00, 0x40, 0x10,
+    0x40, 0x00, 0x02, 0x24, 0x03, 0x00, 0x62, 0x10, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0xe0, 0x03, 0xff, 0xff, 0x02, 0x24, 0x00, 0x28, 0x84, 0x40,
+    0x00, 0x50, 0x85, 0x40, 0x00, 0x10, 0x86, 0x40, 0x00, 0x18, 0x87, 0x40,
+    0x0f, 0x04, 0x00, 0x00, 0x06, 0x00, 0x00, 0x42, 0x0f, 0x04, 0x00, 0x00,
+    0x08, 0x00, 0x00, 0x42, 0x0f, 0x04, 0x00, 0x00, 0x00, 0x00, 0x02, 0x40,
+    0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x30, 0x00, 0x82, 0x2c,
+    0x0b, 0x00, 0x40, 0x10, 0xff, 0xff, 0x02, 0x24, 0x00, 0x00, 0x84, 0x40,
+    0x00, 0x28, 0x85, 0x40, 0x00, 0x50, 0x86, 0x40, 0x00, 0x10, 0x87, 0x40,
+    0x00, 0x18, 0x88, 0x40, 0x0f, 0x04, 0x00, 0x00, 0x02, 0x00, 0x00, 0x42,
+    0x0f, 0x04, 0x00, 0x00, 0x08, 0x00, 0xe0, 0x03, 0x2d, 0x10, 0x80, 0x00,
+    0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x30, 0x00, 0x82, 0x2c, 0x03, 0x00, 0x40, 0x14, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0xe0, 0x03, 0xff, 0xff, 0x02, 0x24, 0x00, 0x00, 0x84, 0x40,
+    0x0f, 0x04, 0x00, 0x00, 0x01, 0x00, 0x00, 0x42, 0x0f, 0x04, 0x00, 0x00,
+    0x00, 0x28, 0x02, 0x40, 0x00, 0x00, 0xa2, 0xac, 0x00, 0x50, 0x03, 0x40,
+    0x00, 0x00, 0xc3, 0xac, 0x00, 0x10, 0x02, 0x40, 0x00, 0x00, 0xe2, 0xac,
+    0x00, 0x18, 0x03, 0x40, 0x00, 0x00, 0x03, 0xad, 0x08, 0x00, 0xe0, 0x03,
+    0x2d, 0x10, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x84, 0x40,
+    0x0f, 0x04, 0x00, 0x00, 0x08, 0x00, 0x00, 0x42, 0x0f, 0x04, 0x00, 0x00,
+    0x00, 0x00, 0x04, 0x40, 0x03, 0x00, 0x81, 0x04, 0x00, 0x00, 0x00, 0x00,
+    0x09, 0x00, 0x00, 0x10, 0xff, 0xff, 0x04, 0x24, 0x01, 0x00, 0x00, 0x42,
+    0x0f, 0x04, 0x00, 0x00, 0x00, 0x28, 0x02, 0x40, 0x00, 0x00, 0xa2, 0xac,
+    0x00, 0x10, 0x03, 0x40, 0x00, 0x00, 0xc3, 0xac, 0x00, 0x18, 0x02, 0x40,
+    0x00, 0x00, 0xe2, 0xac, 0x08, 0x00, 0xe0, 0x03, 0x2d, 0x10, 0x80, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xd0, 0xff, 0xbd, 0x27, 0x10, 0x00, 0xb0, 0xff,
+    0x2d, 0x80, 0x80, 0x00, 0xff, 0x0f, 0x02, 0x32, 0x07, 0x00, 0x40, 0x14,
+    0x20, 0x00, 0xbf, 0xff, 0x0f, 0x00, 0x02, 0x3c, 0xff, 0xff, 0x03, 0x26,
+    0xfe, 0xff, 0x42, 0x34, 0x2b, 0x10, 0x43, 0x00, 0x03, 0x00, 0x40, 0x14,
+    0x00, 0x70, 0x04, 0x3c, 0x3b, 0x00, 0x00, 0x10, 0xff, 0xff, 0x02, 0x24,
+    0x2d, 0x28, 0xa0, 0x03, 0x00, 0x40, 0x84, 0x34, 0x04, 0x00, 0xa6, 0x37,
+    0x56, 0xd4, 0x01, 0x0c, 0x08, 0x00, 0xa7, 0x37, 0x2d, 0x28, 0x40, 0x00,
+    0x09, 0x00, 0xa1, 0x04, 0x00, 0x00, 0x00, 0x00, 0x31, 0x00, 0x00, 0x12,
+    0x2d, 0x10, 0x00, 0x00, 0x00, 0x30, 0x05, 0x40, 0x01, 0x00, 0xa2, 0x24,
+    0x00, 0x30, 0x82, 0x40, 0x0f, 0x04, 0x00, 0x00, 0x13, 0x00, 0x00, 0x10,
+    0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x16, 0xff, 0xff, 0xa2, 0x24,
+    0x01, 0xe0, 0x03, 0x3c, 0x40, 0x13, 0x02, 0x00, 0x21, 0x30, 0x43, 0x00,
+    0x00, 0x30, 0x02, 0x40, 0xff, 0xff, 0x42, 0x24, 0x00, 0x30, 0x82, 0x40,
+    0x00, 0x00, 0x85, 0x40, 0x00, 0x28, 0x80, 0x40, 0x00, 0x50, 0x86, 0x40,
+    0x00, 0x10, 0x80, 0x40, 0x00, 0x18, 0x80, 0x40, 0x0f, 0x04, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x42, 0x0f, 0x04, 0x00, 0x00, 0x19, 0x00, 0x00, 0x10,
+    0x2d, 0x10, 0x00, 0x00, 0xff, 0xff, 0x02, 0x3c, 0x00, 0x10, 0x04, 0x26,
+    0x00, 0xf0, 0x42, 0x34, 0x00, 0x70, 0x06, 0x3c, 0x24, 0x20, 0x82, 0x00,
+    0x00, 0x00, 0xa0, 0xaf, 0x24, 0x10, 0x02, 0x02, 0x82, 0x21, 0x04, 0x00,
+    0x82, 0x11, 0x02, 0x00, 0x1f, 0x00, 0x84, 0x34, 0x1f, 0x00, 0x42, 0x34,
+    0x00, 0x40, 0xc6, 0x34, 0x04, 0x00, 0xa2, 0xaf, 0x08, 0x00, 0xa4, 0xaf,
+    0x00, 0x00, 0x85, 0x40, 0x2d, 0x18, 0x00, 0x00, 0x00, 0x28, 0x83, 0x40,
+    0x00, 0x50, 0x86, 0x40, 0x00, 0x10, 0x82, 0x40, 0x00, 0x18, 0x84, 0x40,
+    0x0f, 0x04, 0x00, 0x00, 0x02, 0x00, 0x00, 0x42, 0x0f, 0x04, 0x00, 0x00,
+    0x2d, 0x10, 0xa0, 0x00, 0x20, 0x00, 0xbf, 0xdf, 0x10, 0x00, 0xb0, 0xdf,
+    0x08, 0x00, 0xe0, 0x03, 0x30, 0x00, 0xbd, 0x27, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x55, 0x00, 0x00, 0x00, 0x38, 0x50, 0x07, 0x80, 0x56, 0x00, 0x00, 0x00,
+    0xc8, 0x50, 0x07, 0x80, 0x57, 0x00, 0x00, 0x00, 0x08, 0x51, 0x07, 0x80,
+    0x58, 0x00, 0x00, 0x00, 0x58, 0x51, 0x07, 0x80, 0x59, 0x00, 0x00, 0x00,
+    0xa8, 0x51, 0x07, 0x80, 0x03, 0x00, 0x00, 0x00, 0x30, 0x53, 0x07, 0x80,
+};
 
-	__asm__ volatile("mfc0 %0, $6" : "=r"(wired));
-	for (i = 0; i < 48; i++) {
-		uint32_t pm, hi, lo0, lo1;
+_fs_tlbrefill_t    _kTLBRefillHandler = 0;
+_fs_debughandler_t _kDebugHandler[16] = { 0 };
+void              *_kExecArg = 0;
 
-		if (i == wired)
-			scePrintf("=========================<wired=%02d>="
-				 "========================\n", i);
-		__asm__ volatile("mtc0 %0, $0" :: "r"(i));
-		__asm__ volatile("sync.p" ::: "memory");
-		__asm__ volatile("tlbr" ::: "memory");
-		__asm__ volatile("sync.p" ::: "memory");
-		__asm__ volatile("mfc0 %0, $2" : "=r"(lo0));
-		__asm__ volatile("mfc0 %0, $3" : "=r"(lo1));
-		__asm__ volatile("mfc0 %0, $5" : "=r"(pm));
-		__asm__ volatile("mfc0 %0, $10" : "=r"(hi));
-		scePrintf("idx=%02d: pm=%08x, hi=%08x, lo0=%08x, lo1=%08x\n",
-			 i, pm, hi, lo0, lo1);
-	}
-}
+static struct sysent SysEntry[8] = {
+	{ 0x5a, kCopy },
+	{ 0x5b, (void *)0x80075000 },
+	{ 0x54, (void *)_kExitTLBHandler },
+	{ 0x55, 0 },
+	{ 0x56, 0 },
+	{ 0x57, 0 },
+	{ 0x58, 0 },
+	{ 0x59, 0 },
+};
 
-static int
-kPutTLBEntry(uint32_t pm, uint32_t hi, uint32_t lo0, uint32_t lo1)
-{
-	int idx;
+static struct _fs_tlbent kernelTLB[13] = {
+	{ 0x00000000, 0x70000000, 0x80000007, 0x00000007 },
+	{ 0x00006000, 0xffff8000, 0x00001e1f, 0x00001f1f },
+	{ 0x00000000, 0x10000000, 0x00400017, 0x00400053 },
+	{ 0x00000000, 0x10002000, 0x00400097, 0x004000d7 },
+	{ 0x00000000, 0x10004000, 0x00400117, 0x00400157 },
+	{ 0x00000000, 0x10006000, 0x00400197, 0x004001d7 },
+	{ 0x00000000, 0x10008000, 0x00400217, 0x00400257 },
+	{ 0x00000000, 0x1000a000, 0x00400297, 0x004002d7 },
+	{ 0x00000000, 0x1000c000, 0x00400313, 0x00400357 },
+	{ 0x00000000, 0x1000e000, 0x00400397, 0x004003d7 },
+	{ 0x0001e000, 0x11000000, 0x00440017, 0x00440415 },
+	{ 0x0001e000, 0x12000000, 0x00480017, 0x00480415 },
+	{ 0x01ffe000, 0x1e000000, 0x00780017, 0x007c0017 },
+};
 
-	switch (hi >> 24) {
-	case 0x30: case 0x00: case 0x10: case 0x20:
-	case 0x50: case 0x60: case 0x70:
-		return -1;
-	}
-	__asm__ volatile(".set noreorder\n\t"
-			 "mtc0 %0, $5\n\t"
-			 "mtc0 %1, $10\n\t"
-			 "mtc0 %2, $2\n\t"
-			 "mtc0 %3, $3\n\t"
-			 ".set reorder"
-			 :: "r"(pm), "r"(hi), "r"(lo0), "r"(lo1));
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile("tlbwr" ::: "memory");
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile("tlbp" ::: "memory");
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile(".set noreorder\n\tmfc0 %0, $0\n\t.set reorder"
-			 : "=r"(idx));
-	return idx;
-}
+static struct _fs_tlbent defaultTLB[18] = {
+	{ 0x0007e000, 0x00080000, 0x0000201f, 0x0000301f },
+	{ 0x0007e000, 0x00100000, 0x0000401f, 0x0000501f },
+	{ 0x0007e000, 0x00180000, 0x0000601f, 0x0000701f },
+	{ 0x001fe000, 0x00200000, 0x0000801f, 0x0000c01f },
+	{ 0x001fe000, 0x00400000, 0x0001001f, 0x0001401f },
+	{ 0x001fe000, 0x00600000, 0x0001801f, 0x0001c01f },
+	{ 0x007fe000, 0x00800000, 0x0002001f, 0x0003001f },
+	{ 0x007fe000, 0x01000000, 0x0004001f, 0x0005001f },
+	{ 0x007fe000, 0x01800000, 0x0006001f, 0x0007001f },
+	{ 0x0007e000, 0x20080000, 0x00002017, 0x00003017 },
+	{ 0x0007e000, 0x20100000, 0x00004017, 0x00005017 },
+	{ 0x0007e000, 0x20180000, 0x00006017, 0x00007017 },
+	{ 0x001fe000, 0x20200000, 0x00008017, 0x0000c017 },
+	{ 0x001fe000, 0x20400000, 0x00010017, 0x00014017 },
+	{ 0x001fe000, 0x20600000, 0x00018017, 0x0001c017 },
+	{ 0x007fe000, 0x20800000, 0x00020017, 0x00030017 },
+	{ 0x007fe000, 0x21000000, 0x00040017, 0x00050017 },
+	{ 0x007fe000, 0x21800000, 0x00060017, 0x00070017 },
+};
 
-static int
-kSetTLBEntry(int index, uint32_t pm, uint32_t hi, uint32_t lo0, uint32_t lo1)
-{
-	int wired;
+static struct _fs_tlbent extendTLB[8] = {
+	{ 0x0007e000, 0x30100000, 0x0000403f, 0x0000503f },
+	{ 0x0007e000, 0x30180000, 0x0000603f, 0x0000703f },
+	{ 0x001fe000, 0x30200000, 0x0000803f, 0x0000c03f },
+	{ 0x001fe000, 0x30400000, 0x0001003f, 0x0001403f },
+	{ 0x001fe000, 0x30600000, 0x0001803f, 0x0001c03f },
+	{ 0x007fe000, 0x30800000, 0x0002003f, 0x0003003f },
+	{ 0x007fe000, 0x31000000, 0x0004003f, 0x0005003f },
+	{ 0x007fe000, 0x31800000, 0x0006003f, 0x0007003f },
+};
 
-	__asm__ volatile(".set noreorder\n\tmfc0 %0, $6\n\t.set reorder"
-			 : "=r"(wired));
-	if (index < wired)
-		return -1;
-	if (index >= 48)
-		return -1;
-	/* Bundled: back-to-back mtc0 writes to independent COP0
-	 * registers pick up a spurious nop apiece if issued as
-	 * separate asm statements -- the reference has none between
-	 * them, only the sync.p that precedes the actual tlbwi. */
-	__asm__ volatile(".set noreorder\n\t"
-			 "mtc0 %0, $0\n\t"
-			 "mtc0 %1, $5\n\t"
-			 "mtc0 %2, $10\n\t"
-			 "mtc0 %3, $2\n\t"
-			 "mtc0 %4, $3\n\t"
-			 ".set reorder"
-			 :: "r"(index), "r"(pm), "r"(hi), "r"(lo0), "r"(lo1));
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile("tlbwi" ::: "memory");
-	__asm__ volatile("sync.p" ::: "memory");
-	return index;
-}
-
-static int
-kGetTLBEntry(int index, uint32_t *pm, uint32_t *hi, uint32_t *lo0, uint32_t *lo1)
-{
-	if ((unsigned int)index >= 48)
-		return -1;
-	__asm__ volatile("mtc0 %0, $0" :: "r"(index));
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile("tlbr" ::: "memory");
-	__asm__ volatile("sync.p" ::: "memory");
-	/* Bundled read+store, same lever cache.c's _fs_tagaddr()
-	 * established: an unbundled "mfc0" whose result is used by the
-	 * very next (compiler-generated) instruction picks up a
-	 * spurious extra nop the reference doesn't have. */
-	__asm__ volatile(".set noreorder\n\t"
-			 "mfc0 $2, $5\n\t"
-			 "sw $2, %0\n\t"
-			 ".set reorder" : "=m"(*pm) :: "$2");
-	__asm__ volatile(".set noreorder\n\t"
-			 "mfc0 $3, $10\n\t"
-			 "sw $3, %0\n\t"
-			 ".set reorder" : "=m"(*hi) :: "$3");
-	__asm__ volatile(".set noreorder\n\t"
-			 "mfc0 $2, $2\n\t"
-			 "sw $2, %0\n\t"
-			 ".set reorder" : "=m"(*lo0) :: "$2");
-	__asm__ volatile(".set noreorder\n\t"
-			 "mfc0 $3, $3\n\t"
-			 "sw $3, %0\n\t"
-			 ".set reorder" : "=m"(*lo1) :: "$3");
-	return index;
-}
-
-static int
-kProbeTLBEntry(uint32_t hi, uint32_t *pm, uint32_t *lo0, uint32_t *lo1)
-{
-	int idx;
-
-	__asm__ volatile("mtc0 %0, $10" :: "r"(hi));
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile("tlbp" ::: "memory");
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile("mfc0 %0, $0" : "=r"(idx));
-	if (idx < 0)
-		return -1;
-	__asm__ volatile("tlbr" ::: "memory");
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile(".set noreorder\n\t"
-			 "mfc0 $2, $5\n\t"
-			 "sw $2, %0\n\t"
-			 ".set reorder" : "=m"(*pm) :: "$2");
-	__asm__ volatile(".set noreorder\n\t"
-			 "mfc0 $3, $2\n\t"
-			 "sw $3, %0\n\t"
-			 ".set reorder" : "=m"(*lo0) :: "$3");
-	__asm__ volatile(".set noreorder\n\t"
-			 "mfc0 $2, $3\n\t"
-			 "sw $2, %0\n\t"
-			 ".set reorder" : "=m"(*lo1) :: "$2");
-	return idx;
-}
-
-/* Scratchpad's fixed virtual window. */
-#define _FS_SPAD_ENTRYHI 0x70004000u
-
-static int
-kExpandScratchPad(uint32_t addr)
-{
-	uint32_t pm, lo0, lo1;
-	int idx;
-
-	if ((addr & 0xfff) != 0)
-		return -1;
-	if ((addr - 1) > 0x000ffffeu)
-		return -1;
-
-	idx = kProbeTLBEntry(_FS_SPAD_ENTRYHI, &pm, &lo0, &lo1);
-
-	if (idx < 0) {
-		int wired;
-
-		if (addr == 0)
-			return 0;
-		__asm__ volatile(".set noreorder\n\tmfc0 %0, $6\n\t.set reorder"
-				 : "=r"(wired));
-		idx = wired;
-		__asm__ volatile("mtc0 %0, $6" :: "r"(wired + 1));
-		__asm__ volatile("sync.p" ::: "memory");
-	} else if (addr == 0) {
-		uint32_t hi = 0xe0010000u + ((uint32_t)(idx - 1) << 13);
-		int wired;
-
-		__asm__ volatile(".set noreorder\n\tmfc0 %0, $6\n\t.set reorder"
-				 : "=r"(wired));
-		__asm__ volatile(".set noreorder\n\t"
-				 "mtc0 %0, $6\n\t"
-				 "mtc0 %1, $0\n\t"
-				 "mtc0 $0, $5\n\t"
-				 "mtc0 %2, $10\n\t"
-				 "mtc0 $0, $2\n\t"
-				 "mtc0 $0, $3\n\t"
-				 ".set reorder"
-				 :: "r"(wired - 1), "r"(idx), "r"(hi));
-		__asm__ volatile("sync.p" ::: "memory");
-		__asm__ volatile("tlbwi" ::: "memory");
-		__asm__ volatile("sync.p" ::: "memory");
-		return 0;
-	}
-
-	lo0 = ((addr & 0xfffff000u) >> 6) | 0x1f;
-	lo1 = (((addr + 0x1000u) & 0xfffff000u) >> 6) | 0x1f;
-	__asm__ volatile(".set noreorder\n\t"
-			 "mtc0 %0, $0\n\t"
-			 "mtc0 $0, $5\n\t"
-			 "mtc0 %1, $10\n\t"
-			 "mtc0 %2, $2\n\t"
-			 "mtc0 %3, $3\n\t"
-			 ".set reorder"
-			 :: "r"(idx), "r"(_FS_SPAD_ENTRYHI), "r"(lo0), "r"(lo1));
-	__asm__ volatile("sync.p" ::: "memory");
-	__asm__ volatile("tlbwi" ::: "memory");
-	__asm__ volatile("sync.p" ::: "memory");
-	return idx;
-}
+struct TLBInfo TLBInfo = {
+	13, 18, 8, 0,
+	kernelTLB, defaultTLB, extendTLB,
+};
 
 void (*SetTLBHandler(void (*handler)(void)))(void)
 {
-	kTLBRefillHandler = handler;
-	SetVTLBRefillHandler(1, kTLBException);
-	SetVTLBRefillHandler(2, kTLBException);
-	SetVTLBRefillHandler(3, kTLBException);
+	_kTLBRefillHandler = handler;
+	SetVTLBRefillHandler(1, _kTLBException);
+	SetVTLBRefillHandler(2, _kTLBException);
+	SetVTLBRefillHandler(3, _kTLBException);
 	return handler;
 }
 
@@ -354,21 +336,45 @@ SetDebugHandler(int cause,
 
 	if ((unsigned int)(cause - 1) >= 13)
 		return (void *)-1;
-	slot = &kDebugHandler[cause];
+	slot = &_kDebugHandler[cause];
 	old = (void *)*slot;
-	/* Work around a 990721 codegen bug: without this barrier, the
-	 * compiler sinks the load above into only the `< 3' arm (where
-	 * it precedes the store below) and drops it from the `else'
-	 * arm entirely, returning uninitialized `s0' there -- a real
-	 * miscompile the reference's own object doesn't exhibit. */
-	__asm__ volatile("" ::: "memory");
-	if ((unsigned int)(cause - 1) < 3) {
-		*slot = h;
-		SetVTLBRefillHandler(cause, kDebugException);
-	} else {
-		SetVCommonHandler(cause, kDebugException);
-	}
+	*slot = h;
+	if ((unsigned int)(cause - 1) < 3)
+		SetVTLBRefillHandler(cause, _kDebugException);
+	else
+		SetVCommonHandler(cause, _kDebugException);
 	return old;
+}
+
+/* raw kernel-memcpy syscall, 90 -- backed by this object's own kCopy
+ * once InitTLBFunctions has installed it. */
+static int
+Copy(void *dst, const void *src, int len)
+{
+	return _fs_sc3(90, (int)dst, (int)src, len);
+}
+
+/* Installed INTO the kernel as the handler for syscall 90: runs in
+ * kernel mode where dst is writable, which is the whole point. */
+static int
+kCopy(uint32_t *dst, const uint32_t *src, uint32_t len)
+{
+	uint32_t i, n = len >> 2;
+
+	i = 0;
+	if (n) {
+		do {
+			*dst++ = *src++;
+			i++;
+		} while (i < n);
+	}
+	return 0;
+}
+
+static void *
+GetEntryAddress(int a0)
+{
+	return (void *)_fs_sc1(91, a0);
 }
 
 /* raw "SetSyscall"-style syscall, 116: installs `handler' at kernel
@@ -379,35 +385,28 @@ setup(int num, void *handler)
 	_fs_sc2(116, num, (int)handler);
 }
 
-struct _fs_tlbent {
-	int  num;
-	void *handler;
-};
-
-/* Not const: the reference keeps this table in .data, not .rodata
- * (its kExitTLBHandler relocation is in .rel.data), confirmed from
- * the object -- presumably because SCE's own source doesn't mark it
- * const either. */
-static struct _fs_tlbent tlbtab[6] = {
-	{ 84, (void *)kExitTLBHandler },
-	{ 85, (void *)kPutTLBEntry },
-	{ 86, (void *)kSetTLBEntry },
-	{ 87, (void *)kGetTLBEntry },
-	{ 88, (void *)kProbeTLBEntry },
-	{ 89, (void *)kExpandScratchPad },
-};
-
 void
 InitTLBFunctions(void)
 {
-	struct _fs_tlbent *p = tlbtab;
-	int i = 0;
+	struct sysent *p;
+	unsigned int i;	/* unsigned is what keeps the loop counting UP
+			 * (sltiu+bnezl): a signed counter gets reversed
+			 * to a bgezl down-count by 2.9-ee's loop opt --
+			 * the same delta alarm.c had accepted as
+			 * irreproducible before this was found */
 
-	do {
-		setup(p->num, p->handler);
-		i++;
+	setup(SysEntry[0].val, SysEntry[0].addr);
+	Copy((void *)0x80075000, tlbsrc, sizeof tlbsrc);
+	FlushCache(0);
+	FlushCache(2);
+	setup(SysEntry[1].val, SysEntry[1].addr);
+	setup(SysEntry[2].val, SysEntry[2].addr);
+	p = &SysEntry[3];
+	for (i = 3; i < 8; i++) {
+		setup(p->val, GetEntryAddress(p->val));
 		p++;
-	} while (i < 6);
+	}
+	_kExecArg = GetEntryAddress(3);
 }
 
 int
@@ -422,10 +421,18 @@ iPutTLBEntry(uint32_t pm, uint32_t hi, uint32_t lo0, uint32_t lo1)
 	return _fs_sc4(-85, pm, hi, lo0, lo1);
 }
 
+static int
+_SetTLBEntry(int index, uint32_t pm, uint32_t hi, uint32_t lo0, uint32_t lo1)
+{
+	return _fs_sc5(86, index, pm, hi, lo0, lo1);
+}
+
 int
 SetTLBEntry(int index, uint32_t pm, uint32_t hi, uint32_t lo0, uint32_t lo1)
 {
-	return _fs_sc5(86, index, pm, hi, lo0, lo1);
+	if ((unsigned int)(index - 13) >= 35)
+		return -1;
+	return _SetTLBEntry(index, pm, hi, lo0, lo1);
 }
 
 int
@@ -461,7 +468,93 @@ iProbeTLBEntry(uint32_t hi, uint32_t *pm, uint32_t *lo0, uint32_t *lo1)
 int
 ExpandScratchPad(uint32_t size)
 {
-	return _fs_sc1(89, size);
+	return _fs_sc1(89, (int)size);
 }
 
-#endif /* FREESCE_SKY_STUBS */
+static int InitTLB32MB(void);
+
+int
+InitTLB(void)
+{
+	if (GetMemorySize() == 0x2000000)
+		return InitTLB32MB();
+	return _InitTLB();
+}
+
+static int
+InitTLB32MB(void)
+{
+	/* idx is pinned to $25/t9 and stays LIVE ACROSS the _SetTLBEntry
+	 * calls -- confirmed from the reference, and only legal because
+	 * the raw syscall stubs clobber nothing but $2/$3: the kernel
+	 * preserves everything else.  SCE clearly knew that; a plain
+	 * local would burn another callee-saved register (and it does,
+	 * without this -- frame 80 instead of the reference's 64). */
+	register int idx __asm__("$25");
+	int n, i;
+	struct _fs_tlbent *p;
+	uint32_t vaddr;
+
+	kprintf("# TLB spad=0 kernel=1:%d default=%d:%d extended=%d:%d\n",
+		TLBInfo.kernelEntries - 1,
+		TLBInfo.kernelEntries,
+		TLBInfo.kernelEntries + TLBInfo.defaultEntries - 1,
+		TLBInfo.kernelEntries + TLBInfo.defaultEntries,
+		TLBInfo.kernelEntries + TLBInfo.defaultEntries
+			+ TLBInfo.extendEntries - 1);
+	__asm__ volatile("mtc0 $0, $6\n\tsync.p" ::: "memory");
+	idx = 0;
+	n = TLBInfo.kernelEntries;
+	if (n >= 49) {
+		kprintf("# TLB over flow (1)");
+		Exit(1);
+	}
+	p = TLBInfo.kernelTLB;
+	while (idx < n) {
+		_SetTLBEntry(idx, p->pagemask, p->entryhi,
+			     p->entrylo0, p->entrylo1);
+		p++;
+		idx++;
+	}
+	n = idx + TLBInfo.defaultEntries;
+	if (n >= 49) {
+		kprintf("# TLB over flow (2)");
+		Exit(1);
+	}
+	p = TLBInfo.defaultTLB;
+	while (idx < n) {
+		_SetTLBEntry(idx, p->pagemask, p->entryhi,
+			     p->entrylo0, p->entrylo1);
+		p++;
+		idx++;
+	}
+	TLBInfo.wired = idx;
+	__asm__ volatile("mtc0 %0, $6\n\tsync.p" :: "r"(idx) : "memory");
+	if (TLBInfo.extendEntries > 0) {
+		n = idx + TLBInfo.extendEntries;
+		if (n >= 49) {
+			kprintf("# TLB over flow (3)");
+			Exit(1);
+		}
+		p = TLBInfo.extendTLB;
+		while (idx < n) {
+			_SetTLBEntry(idx, p->pagemask, p->entryhi,
+				     p->entrylo0, p->entrylo1);
+			p++;
+			idx++;
+		}
+	}
+	i = idx;
+	idx <<= 13;
+	if (i < 48) {
+		vaddr = idx + 0xe0000000;
+		do {
+			_SetTLBEntry(i, 0, vaddr, 0, 0);
+			vaddr += 8192;
+			i++;
+		} while (i < 48);
+	}
+	return idx;
+}
+
+#endif

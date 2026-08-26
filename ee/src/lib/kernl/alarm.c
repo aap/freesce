@@ -24,10 +24,10 @@
 
 #include "libkernl.h"
 
-static int
+static void
 setup(int a0, void *a1)
 {
-	return _fs_sc2(116, a0, (int)a1);
+	_fs_sc2(116, a0, (int)a1);
 }
 
 static int
@@ -237,7 +237,7 @@ void
 InitAlarm(void)
 {
 	volatile uint32_t *reg = (volatile uint32_t *)0x10001810;
-	int i;
+	unsigned int i;
 
 	if ((*reg & 0x100) == 0) {
 		setup(SysEntry[0].val, SysEntry[0].addr);
@@ -246,13 +246,11 @@ InitAlarm(void)
 		FlushCache(0);
 		FlushCache(2);
 		setup(SysEntry[1].val, SysEntry[1].addr);
-		/* Reference counts this loop up (li s2,2; sltiu; bnezl); both
-		 * ee-gcc 2.9-991111 and the real SDK-2.4 2.96 compiler reverse
-		 * it to a down-count (bgezl) regardless of for/do-while
-		 * spelling -- accepted residual, 52/53 instructions, no
-		 * semantic difference (confirmed: gcc's for/do-while loop
-		 * rotation already normalizes both forms on this target, see
-		 * eeloadfile.c's own finding of the same thing). */
+		/* An UNSIGNED counter is what keeps this loop counting up
+		 * (li; sltiu; bnezl): 2.9-ee's loop opt reverses a signed
+		 * one to a bgezl down-count.  Found during tlbfunc.o's 2.4
+		 * pass (InitTLBFunctions, same loop), dissolving the old
+		 * "irreproducible up-count" residual here. */
 		for (i = 2; i < 8; i++)
 			setup(SysEntry[i].val, GetEntryAddress(SysEntry[i].val));
 	}
